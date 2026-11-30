@@ -204,6 +204,13 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--panel-2)}
 @media (max-width:760px){ .ln .grid2{grid-template-columns:1fr 1fr} .ln .grid2 .fcod{grid-column:span 2} }
 .ln .field{margin-bottom:10px}
 .ln .lCalc{padding:10px 0;font-weight:600}
+.ln .grid3{display:grid;grid-template-columns:minmax(150px,1fr) minmax(150px,1fr) minmax(200px,1.6fr);gap:0 10px;align-items:end}
+.ln .lMarg{padding:10px 0;font-size:13px}
+@media (max-width:760px){ .ln .grid3{grid-template-columns:1fr 1fr} .ln .grid3 .lMarg{grid-column:span 2;padding-top:0} }
+.pot{display:flex;flex-wrap:wrap;gap:6px 22px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin-bottom:10px;font-size:13px}
+.pot b{font-size:15px;display:block}
+@media (min-width:761px){ td.num{white-space:nowrap} }
+.pot .lb{color:var(--text-dim)}
 .ln .lMatch{margin-top:-2px;min-height:16px}
 .ln .ln-top{display:flex;gap:10px;align-items:flex-end;padding-right:26px}
 .ln .ln-top .field{flex:0 0 220px}
@@ -292,6 +299,7 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center;justify-conten
         <input id="busca" type="search" placeholder="Buscar produto, código, cód. fabricante ou fornecedor" oninput="renderEstoque()">
       </div>
       <div class="filtros" id="filtrosEstoque"></div>
+      <div id="potencial"></div>
       <div class="list" id="listaPecas"></div>
     </section>
 
@@ -539,6 +547,7 @@ function renderEstoque(){
     const pr = produtoPorId(p.produtoId);
     return [nomeProduto(p.produtoId), p.codigo, p.fornecedor, p.codFabricante, pr?.categoria, ...Object.values(pr?.atrs||{})].join(' ').toLowerCase().includes(q);
   });
+  $('potencial').innerHTML = potencialHTML(lista);
   // em estoque: mais antigas primeiro (o que está parado aparece no topo); histórico: mais recentes primeiro
   const historico = filtroStatus==='vendida'||filtroStatus==='encerrada';
   lista.sort((a,b)=> historico ? (b.dataCompra||'').localeCompare(a.dataCompra||'') : (a.dataCompra||'').localeCompare(b.dataCompra||''));
@@ -561,12 +570,39 @@ function renderEstoque(){
   renderSelbar();
 }
 
+// Potencial de venda das peças listadas: preço esperado e mínimo do produto
+// (ou o preço do anúncio, se a peça já foi anunciada), contra o custo.
+const precoEsperado = p => p.anuncio?.preco || produtoPorId(p.produtoId)?.precoVenda || 0;
+const precoMinimo   = p => produtoPorId(p.produtoId)?.precoMin || 0;
+function potencialDe(lista){
+  // reprovadas ficam de fora: não vendem pelo preço do produto
+  const ps = lista.filter(p=>EM_ESTOQUE.includes(p.status) && p.status!=='reprovada');
+  const comPreco = ps.filter(p=>precoEsperado(p)>0), comMin = ps.filter(p=>precoMinimo(p)>0);
+  const soma = (a,f) => a.reduce((s,p)=>s+f(p),0);
+  return {ps, n:ps.length, sem: ps.length-comPreco.length, nPot:comPreco.length, nMin:comMin.length,
+    custo: soma(ps,p=>p.custo||0), pot: soma(comPreco, precoEsperado), min: soma(comMin, precoMinimo),
+    cPot: soma(comPreco, p=>p.custo||0), cMin: soma(comMin, p=>p.custo||0)};
+}
+const lucroHTML = (v,c) => `<span class="${v-c>=0?'profit':'loss'}">${money(v-c)}${c>0?` (${pct((v-c)/c*100)})`:''}</span>`;
+function potencialHTML(lista){
+  const {n, sem, nPot, nMin, pot, min, cPot, cMin, custo} = potencialDe(lista);
+  if(!n) return '';
+  return `<div class="pot">
+    <div><span class="lb">Potencial de venda</span><b class="num">${nPot?money(pot):'—'}</b>${nPot?`<span class="num">lucro ${lucroHTML(pot,cPot)}</span>`:''}</div>
+    <div><span class="lb">No mínimo</span><b class="num">${nMin?money(min):'—'}</b>${nMin?`<span class="num">lucro ${lucroHTML(min,cMin)}</span>`:''}</div>
+    <div><span class="lb">Custo</span><b class="num">${money(custo)}</b><span>${n} peça(s)</span></div>
+    ${sem?`<div style="align-self:center;color:var(--gold)">${sem} peça(s) sem venda esperada — defina no Catálogo</div>`:''}
+    <div style="flex-basis:100%;opacity:.7;font-size:12px">Valores antes de taxas da plataforma e frete.</div>
+  </div>`;
+}
+
 let gruposVisiveis = {}, gruposAbertos = new Set();
 const ehHistorico = s => s==='vendida'||s==='devolvida'||s==='descartada';
 function linhaPeca(p){
   const d = dias(p.dataCompra), vendivel = VENDIVEIS.includes(p.status);
   const alerta = EM_ESTOQUE.includes(p.status) && d>DIAS_PARADO;
-  const preco = p.anuncio?.preco ? ` · anunciada por ${money(p.anuncio.preco)}` : '';
+  const pv = produtoPorId(p.produtoId)?.precoVenda;
+  const preco = p.anuncio?.preco ? ` · anunciada por ${money(p.anuncio.preco)}` : pv && !ehHistorico(p.status) ? ` · venda esperada ${money(pv)}` : '';
   return `<div class="pc ${selecao.has(p.id)?'sel':''}" onclick="abrirPeca('${p.id}')">
     ${vendivel ? `<input type="checkbox" class="ck" ${selecao.has(p.id)?'checked':''} onclick="event.stopPropagation();toggleSel('${p.id}')" aria-label="Selecionar">` : ''}
     <div class="b">
@@ -594,7 +630,7 @@ function linhaGrupo(k, ps){
       <div class="gq">${ps.length}×</div>
       <div class="b">
         <div class="nm">${esc(nomeProduto(ps[0].produtoId))}</div>
-        <div class="meta"><span class="mono">${esc(ps[0].codigo)} … ${esc(ps[ps.length-1].codigo)}</span> · ${statusChip(st)}${fabs.length===1?` · <span class="mono">${esc(fabs[0])}</span>`:fabs.length>1?` · ${fabs.length} cód. fabricante`:''}${precos.length===1?` · anunciadas por ${money(precos[0])}`:''}${nSel?` · <b style="color:var(--blue-bright)">${nSel} selecionada(s)</b>`:''}</div>
+        <div class="meta"><span class="mono">${esc(ps[0].codigo)} … ${esc(ps[ps.length-1].codigo)}</span> · ${statusChip(st)}${fabs.length===1?` · <span class="mono">${esc(fabs[0])}</span>`:fabs.length>1?` · ${fabs.length} cód. fabricante`:''}${precos.length===1?` · anunciadas por ${money(precos[0])}`:!precos.length&&!ehHistorico(st)&&produtoPorId(ps[0].produtoId)?.precoVenda?` · venda esperada ${money(produtoPorId(ps[0].produtoId).precoVenda)}/un`:''}${nSel?` · <b style="color:var(--blue-bright)">${nSel} selecionada(s)</b>`:''}</div>
       </div>
       <div class="r">
         <div class="num">${money(total)}</div>
@@ -705,7 +741,7 @@ function addLinhaCompra(){
   const pa = ant ? lerLinha(ant) : null;
   const ultimo = lsGet('up.ultimoTipo','');
   const st = {catId: pa?.catId || (tipoPorId(ultimo) ? ultimo : ''), tipoNovoNome: pa?.tipoNovoNome||'', valores: {...(pa?.valores||{})},
-              qtd:'1', valor:'', cod:'', modo: pa?.modo || lsGet('up.modoValor','unit')};
+              qtd:'1', valor:'', cod:'', alvo:'', min:'', modo: pa?.modo || lsGet('up.modoValor','unit')};
   const d = document.createElement('div'); d.className='ln'; d.id=k;
   $('cLinhas').appendChild(d);
   desenharLinha(k, st);
@@ -740,6 +776,11 @@ function desenharLinha(k, st){
       <div class="field"><label>${unit?'Valor por peça':'Valor total do item'} (R$) *</label><input class="lValor" inputmode="decimal" placeholder="0,00" value="${esc(st.valor)}" oninput="resumoCompra()"></div>
       <div class="field"><label>${unit?'Total do item':'Valor por peça'}</label><div class="lCalc num">—</div></div>
     </div>
+    <div class="grid3">
+      <div class="field"><label>Venda esperada / peça (R$)</label><input class="lAlvo" inputmode="decimal" placeholder="Opcional" value="${esc(st.alvo||'')}" oninput="this.dataset.manual='1';this.dataset.auto='';resumoCompra()"></div>
+      <div class="field"><label>Mínimo aceitável / peça (R$)</label><input class="lMin" inputmode="decimal" placeholder="Opcional" value="${esc(st.min||'')}" oninput="this.dataset.manual='1';this.dataset.auto='';resumoCompra()"></div>
+      <div class="lMarg muted"></div>
+    </div>
     <div class="lMatch hint"></div>`;
   resumoCompra();
 }
@@ -749,7 +790,8 @@ function lerLinha(d){
   camposDoTipo(catId).forEach((c,i)=>{ const v = valorCampo(k+'c'+i); if(v) valores[c] = v; });
   return {k, catId, tipoNovoNome: d.querySelector('.lTipoNovo')?.value.trim() || '', valores,
           cod: d.querySelector('.lCod')?.value.trim() || '', qtd: d.querySelector('.lQtd')?.value ?? '1',
-          valor: d.querySelector('.lValor')?.value ?? '', modo: d.dataset.modo || 'unit'};
+          valor: d.querySelector('.lValor')?.value ?? '', modo: d.dataset.modo || 'unit',
+          alvo: d.querySelector('.lAlvo')?.value ?? '', min: d.querySelector('.lMin')?.value ?? ''};
 }
 function trocarTipo(k, catId){ const st = lerLinha($(k)); st.catId = catId; desenharLinha(k, st); lsSet('up.ultimoTipo', catId); }
 // troca unitário ↔ total convertendo o que já foi digitado
@@ -786,6 +828,17 @@ function resumoCompra(){
     d.querySelector('.lCalc').textContent = !preenchido||!(q>0) ? '—' : money(st.modo==='unit' ? total : total/q);
     if(q>0){ pecasN+=q; val+=total; }
     const sp = specDaLinha(st), m = d.querySelector('.lMatch');
+    // preços vêm do produto já cadastrado (enquanto não forem digitados à mão)
+    [['.lAlvo','precoVenda'],['.lMin','precoMin']].forEach(([sel,campo])=>{
+      const el = d.querySelector(sel); if(!el) return;
+      const auto = el.dataset.auto, alvoProd = sp.prod?.[campo];
+      if(sp.prod && alvoProd && !el.dataset.manual && auto!==sp.prod.id){ el.value = n2(alvoProd); el.dataset.auto = sp.prod.id; }
+      else if(auto && (!sp.prod || auto!==sp.prod.id)){ el.value = ''; el.dataset.auto = ''; }
+    });
+    const cu = q>0&&preenchido ? (st.modo==='unit' ? v : v/q) : 0, al = num(d.querySelector('.lAlvo')?.value), mi = num(d.querySelector('.lMin')?.value);
+    const mg = d.querySelector('.lMarg');
+    if(mg) mg.innerHTML = !cu || !(al>0||mi>0) ? '' :
+      [al>0?`esperada: <b class="${al>=cu?'profit':'loss'}">${money(al-cu)}</b> (${pct((al-cu)/cu*100)})`:'', mi>0?`no mínimo: <b class="${mi>=cu?'profit':'loss'}">${money(mi-cu)}</b> (${pct((mi-cu)/cu*100)})`:''].filter(Boolean).join(' · ')+' <span style="opacity:.7">por peça, antes de taxas</span>';
     if(!sp.t || !Object.keys(sp.atrs).length) m.innerHTML = '';
     else if(sp.prod){ const est = pecas.filter(x=>x.produtoId===sp.prod.id && EM_ESTOQUE.includes(x.status)).length;
       m.innerHTML = `<span class="ok-txt">✓ Já cadastrado:</span> ${esc(sp.prod.nome)} · ${est} em estoque`; }
@@ -818,7 +871,10 @@ async function salvarCompra(){
     if(!(q>0) || q>500) return erroLinha(d, n+'quantidade inválida.');
     if(String(st.valor).trim()==='') return erroLinha(d, n+`informe o valor ${st.modo==='unit'?'unitário':'total'}.`);
     const v = num(st.valor); if(v<0) return erroLinha(d, n+'valor inválido.');
-    itens.push({sp, qtd:q, total: r2(st.modo==='unit' ? v*q : v), cod: st.cod});
+    const alvo = num(st.alvo), min = num(st.min);
+    if(alvo<0 || min<0) return erroLinha(d, n+'preço de venda inválido.');
+    if(alvo>0 && min>alvo) return erroLinha(d, n+'o mínimo não pode ser maior que a venda esperada.');
+    itens.push({sp, qtd:q, total: r2(st.modo==='unit' ? v*q : v), cod: st.cod, precos: {...(alvo>0?{precoVenda:r2(alvo)}:{}), ...(min>0?{precoMin:r2(min)}:{})}});
   }
   if(frete<0) return toast('Frete inválido.');
 
@@ -826,6 +882,7 @@ async function salvarCompra(){
   // se a transação precisar repetir, nada duplica; dois itens com a mesma
   // especificação nova viram um produto só.
   const novasCats = {}, novosProds = {};
+  const precosProd = {};   // produtoId → preços informados (o último item vence)
   itens.forEach(it=>{
     let catId = it.sp.realCat?.id;
     if(!catId){ const key = it.sp.t.nome.toLowerCase();
@@ -836,7 +893,9 @@ async function salvarCompra(){
     else { const key = catId+'|'+JSON.stringify(Object.entries(it.sp.atrs).map(([a,b])=>[a,String(b).toLowerCase()]).sort());
       novosProds[key] ||= {id: db.collection('produtos').doc().id, nome: it.sp.nome, categoriaId: catId, categoria: it.sp.t.nome, atrs: it.sp.atrs};
       it.produtoId = novosProds[key].id; }
+    if(Object.keys(it.precos).length) precosProd[it.produtoId] = {...(precosProd[it.produtoId]||{}), ...it.precos};
   });
+  Object.values(novosProds).forEach(p=>Object.assign(p, precosProd[p.id]||{}));
   const fretes = ratear(frete, itens.map(it=>it.total));
   const totalPecas = itens.reduce((s,it)=>s+it.qtd,0);
   $('cSalvar').disabled = true;
@@ -849,6 +908,8 @@ async function salvarCompra(){
       const linhas = [], pecaIds = [];
       Object.values(novasCats).forEach(c=>{ const {id, ...dados} = c; tx.set(db.collection('categorias').doc(id), dados); });
       Object.values(novosProds).forEach(p=>{ const {id, ...dados} = p; tx.set(db.collection('produtos').doc(id), dados); });
+      Object.entries(precosProd).forEach(([id, pr])=>{ const ex = produtoPorId(id);
+        if(ex && (ex.precoVenda!==pr.precoVenda && pr.precoVenda || ex.precoMin!==pr.precoMin && pr.precoMin)) tx.update(db.collection('produtos').doc(id), pr); });
       itens.forEach((it,i)=>{
         const custos = ratear(r2(it.total + fretes[i]), Array(it.qtd).fill(1));
         for(let k=0;k<it.qtd;k++){
@@ -952,7 +1013,7 @@ function abrirAnuncio(ps){
   abrirModal(`${cab(ps.length>1?`Anunciar ${ps.length} peças`:'Anunciar')}
     <div class="field"><label>Onde está anunciada</label>
       <div class="checks" id="aPlat">${ativas.map(pl=>`<label><input type="checkbox" value="${esc(pl.nome)}" ${(!atual&&ativas.length===1)||(atual?.plataformas||[]).includes(pl.nome)?'checked':''}>${esc(pl.nome)}</label>`).join('') || '<span class="muted">Cadastre plataformas em Ajustes.</span>'}</div></div>
-    <div class="field"><label>Preço anunciado ${ps.length>1?'(por peça)':''} (R$)</label><input id="aPreco" inputmode="decimal" value="${atual?.preco?n2(atual.preco):''}" placeholder="0,00">
+    <div class="field"><label>Preço anunciado ${ps.length>1?'(por peça)':''} (R$)</label><input id="aPreco" inputmode="decimal" value="${atual?.preco?n2(atual.preco):produtoPorId(ps[0].produtoId)?.precoVenda&&ps.every(p=>p.produtoId===ps[0].produtoId)?n2(produtoPorId(ps[0].produtoId).precoVenda):''}" placeholder="0,00">
       <div class="hint">Opcional — serve de referência na hora da venda.</div></div>
     <div class="actions"><button class="btn ghost" onclick="fecharModal()">Cancelar</button><button class="btn primary" onclick="salvarAnuncio(${esc(JSON.stringify(ps.map(p=>p.id)))})">Salvar</button></div>`);
 }
@@ -1121,7 +1182,7 @@ let taxaEditada = false;
 function abrirVenda(ps){
   ps = ps.filter(p=>p && VENDIVEIS.includes(p.status)); if(!ps.length) return;
   const ativas = plataformas.filter(p=>p.ativa!==false);
-  const sugestao = ps.reduce((s,p)=>s+(p.anuncio?.preco||0),0);
+  const sugestao = ps.every(p=>precoEsperado(p)>0) ? ps.reduce((s,p)=>s+precoEsperado(p),0) : 0;
   const anunciadaEm = ps[0].anuncio?.plataformas?.[0];
   const platPadrao = ativas.find(p=>p.nome===anunciadaEm)?.nome || ativas[0]?.nome || '';
   const paraPecas = ps.some(p=>p.status==='reprovada');
@@ -1160,7 +1221,8 @@ function calcVenda(){
   const taxa = num($('vTaxa').value), frete = num($('vFrete').value);
   const custo = ps.reduce((s,p)=>s+(p.custo||0),0);
   const lucro = valor - taxa - frete - custo;
-  $('vResumo').innerHTML = `<div><span>Venda</span><span class="num">${money(valor)}</span></div>
+  const minimo = ps.every(p=>precoMinimo(p)>0) ? ps.reduce((s,p)=>s+precoMinimo(p),0) : 0;
+  $('vResumo').innerHTML = (minimo && valor>0 && valor<minimo ? `<div class="loss" style="font-weight:600">Abaixo do mínimo definido (${money(minimo)})</div>` : '') + `<div><span>Venda</span><span class="num">${money(valor)}</span></div>
     <div><span>− Taxa</span><span class="num">${money(taxa)}</span></div>
     <div><span>− Frete</span><span class="num">${money(frete)}</span></div>
     <div><span>− Custo das peças</span><span class="num">${money(custo)}</span></div>
@@ -1320,6 +1382,45 @@ function renderInsights(){
     <div class="kpi"><div class="l">Tempo médio até vender</div><div class="v num">${itens.length?Math.round(itens.reduce((s,i)=>s+i.d,0)/itens.length):0} dias</div><div class="s">da compra à venda</div></div>
     <div class="kpi"><div class="l">Capital em estoque</div><div class="v num">${money(capital)}</div><div class="s">${emEstoque.length} peça(s)${parados.length?` · <span class="loss">${parados.length} parada(s) +${DIAS_PARADO}d</span>`:''}</div></div>
   </div>`;
+
+  // ---------- potencial do estoque: tudo, parado e por categoria ----------
+  const linhasPot = [['Todo o estoque', emEstoque, true], [`Parado há +${DIAS_PARADO} dias`, parados, true],
+    ...categorias.map(c=>[c.nome, emEstoque.filter(p=>produtoPorId(p.produtoId)?.categoriaId===c.id), false])]
+    .map(([lb, ps, fixa])=>[lb, potencialDe(ps), fixa]).filter(([,r,fixa])=>fixa || r.n);
+  if(emEstoque.length){
+    const cel = (v,c,n) => n ? `${money(v)}<div style="font-size:12px">${lucroHTML(v,c)}</div>` : '<span class="muted">—</span>';
+    html += `<h2>Potencial do estoque <span class="tag">venda esperada e mínimo do catálogo</span></h2>
+    <div class="panel" style="padding:4px 10px"><div class="tw"><table class="stack"><thead><tr><th></th><th class="r">Peças</th><th class="r">Custo</th><th class="r">Potencial · lucro</th><th class="r">No mínimo · lucro</th><th class="r">Sem preço</th></tr></thead><tbody>
+      ${linhasPot.map(([lb,r],i)=>`<tr${i===1&&r.n?' style="color:var(--gold)"':''}${i===2?' style="border-top:2px solid var(--line)"':''}><td class="first">${i<2?`<b>${esc(lb)}</b>`:esc(lb)}</td>
+        <td data-l="Peças" class="r num">${r.n}</td><td data-l="Custo" class="r num">${money(r.custo)}</td>
+        <td data-l="Potencial · lucro" class="r num">${cel(r.pot,r.cPot,r.nPot)}</td><td data-l="No mínimo · lucro" class="r num">${cel(r.min,r.cMin,r.nMin)}</td>
+        <td data-l="Sem preço" class="r num ${r.sem?'':'muted'}" ${r.sem?'style="color:var(--gold)"':''}>${r.sem||'—'}</td></tr>`).join('')}
+    </tbody></table></div></div>
+    <div class="hint">Lucro antes das taxas da plataforma e do frete. Peças reprovadas ficam de fora; peças anunciadas contam pelo preço do anúncio. Peças sem preço: defina a venda esperada no Catálogo.</div>`;
+
+    // por produto: o que cada um representa no estoque (clique para definir o preço)
+    const porP = {};
+    emEstoque.filter(p=>p.status!=='reprovada').forEach(p=>{ (porP[p.produtoId] ||= []).push(p); });
+    const rowsP = Object.entries(porP).map(([id, ps])=>({id, ps, prod:produtoPorId(id), ...potencialDe(ps)}))
+      .sort((a,b)=>b.custo-a.custo);
+    const tot = potencialDe(emEstoque);
+    const un = (v,n) => n ? `<div class="muted" style="font-size:12px">${money(v/n)}/un</div>` : '';
+    html += `<h3 style="margin:18px 0 8px">Por produto <span class="tag">clique para definir os preços</span></h3>
+    <div class="panel" style="padding:4px 10px"><div class="tw"><table class="stack"><thead><tr><th>Produto</th><th class="r">Qtd</th><th class="r">Custo</th><th class="r">Venda esperada</th><th class="r">Lucro</th><th class="r">No mínimo</th><th class="r">Lucro no mín.</th><th class="r">% do custo</th></tr></thead><tbody>
+      ${rowsP.map(r=>`<tr style="cursor:pointer" onclick="abrirProdutoForm('${r.id}')"><td class="first">${esc(r.prod?.nome||'(produto removido)')}${r.sem?` <span style="color:var(--gold);font-size:12px">· ${r.sem===r.n?'sem preço':r.sem+' sem preço'}</span>`:''}</td>
+        <td data-l="Qtd" class="r num">${r.n}</td>
+        <td data-l="Custo" class="r num">${money(r.custo)}${un(r.custo,r.n)}</td>
+        <td data-l="Venda esperada" class="r num">${r.nPot?money(r.pot)+un(r.pot,r.nPot):'<span style="color:var(--gold)">definir</span>'}</td>
+        <td data-l="Lucro" class="r num">${r.nPot?lucroHTML(r.pot,r.cPot):'—'}</td>
+        <td data-l="No mínimo" class="r num">${r.nMin?money(r.min)+un(r.min,r.nMin):'<span class="muted">—</span>'}</td>
+        <td data-l="Lucro no mín." class="r num">${r.nMin?lucroHTML(r.min,r.cMin):'—'}</td>
+        <td data-l="% do custo" class="r num muted">${pct(tot.custo ? r.custo/tot.custo*100 : 0)}</td></tr>`).join('')}
+      <tr style="border-top:2px solid var(--line);font-weight:700"><td class="first">Total</td><td data-l="Qtd" class="r num">${tot.n}</td><td data-l="Custo" class="r num">${money(tot.custo)}</td>
+        <td data-l="Venda esperada" class="r num">${tot.nPot?money(tot.pot):'—'}</td><td data-l="Lucro" class="r num">${tot.nPot?lucroHTML(tot.pot,tot.cPot):'—'}</td>
+        <td data-l="No mínimo" class="r num">${tot.nMin?money(tot.min):'—'}</td><td data-l="Lucro no mín." class="r num">${tot.nMin?lucroHTML(tot.min,tot.cMin):'—'}</td><td data-l="% do custo" class="r num muted">100%</td></tr>
+    </tbody></table></div></div>
+    <div class="hint">% do custo = quanto do dinheiro investido no estoque está naquele produto.</div>`;
+  }
 
   // ---------- por produto ----------
   const porProd = {};
@@ -1514,7 +1615,8 @@ function abrirProdutoForm(id, opts={}){
   const p = id ? produtoPorId(id) : null;
   const catId = p?.categoriaId || ultimaCategoria || categorias[0]?.id || '__nova__';
   pf = {camada: opts.camada||1, id: id||null, onSave: opts.onSave||null, nomeEditado: !!p, nome: p?.nome||'',
-        catId: tipoPorId(catId) ? catId : (tiposDisponiveis()[0]?.id || '__nova__'), novaCatNome:'', valores: {...(p?.atrs||{})}};
+        catId: tipoPorId(catId) ? catId : (tiposDisponiveis()[0]?.id || '__nova__'), novaCatNome:'', valores: {...(p?.atrs||{})},
+        precoVenda: p?.precoVenda||0, precoMin: p?.precoMin||0};
   pf.campos = camposDaCategoria(pf.catId);
   desenharProdForm();
 }
@@ -1537,7 +1639,10 @@ function desenharProdForm(){
     </div>
     ${pf.campos.map((c,i)=>campoSelect('pfc'+i, c, pf.valores[c]||'', nova?null:pf.catId, 'pfNome()', (tipoPorId(pf.catId)?.obrigatorios||[]).includes(c))).join('')}
     <button class="btn sm" onclick="pfAddCampo()">+ Campo nesta categoria</button>
-    <div class="field" style="margin-top:14px"><label>Nome do produto</label>
+    <div class="row" style="margin-top:14px">
+      <div class="field"><label>Venda esperada / peça (R$)</label><input id="pfAlvo" inputmode="decimal" placeholder="Opcional" value="${pf.precoVenda?n2(pf.precoVenda):''}" oninput="pf.precoVenda=num(this.value)"></div>
+      <div class="field"><label>Mínimo aceitável / peça (R$)</label><input id="pfMin" inputmode="decimal" placeholder="Opcional" value="${pf.precoMin?n2(pf.precoMin):''}" oninput="pf.precoMin=num(this.value)"></div></div>
+    <div class="field"><label>Nome do produto</label>
       <input id="pfNome" value="${esc(pf.nome)}" oninput="pf.nomeEditado=true;pf.nome=this.value">
       <div class="hint">Montado automaticamente pelos campos${pf.nomeEditado?' — editado à mão. <a href="#" style="color:var(--blue-bright)" onclick="pf.nomeEditado=false;pfNome();return false">voltar ao automático</a>':''}.</div></div>
     <div class="actions">
@@ -1574,12 +1679,15 @@ async function pfSalvar(continuar){
   const nome = (pf.nome||'').trim().replace(/\s+/g,' ');
   if(!nome) return toast('Informe o nome do produto.');
   if(produtos.some(p=>p.id!==pf.id && p.nome.toLowerCase()===nome.toLowerCase())) return toast('Já existe um produto com esse nome no catálogo.');
+  const precoVenda = r2(pf.precoVenda||0), precoMin = r2(pf.precoMin||0);
+  if(precoVenda<0 || precoMin<0) return toast('Preço inválido.');
+  if(precoVenda>0 && precoMin>precoVenda) return toast('O mínimo não pode ser maior que a venda esperada.');
   const b = db.batch();
   const catRef = criar ? db.collection('categorias').doc() : db.collection('categorias').doc(pf.catId);
   if(criar) b.set(catRef, {nome:catNome, campos:pf.campos, obrigatorios:cat?.obrigatorios||[], opcoes:cat?.opcoes||{}});
   else if(JSON.stringify(cat.campos||[])!==JSON.stringify(pf.campos)) b.update(catRef, {campos:pf.campos});
   const prodRef = pf.id ? db.collection('produtos').doc(pf.id) : db.collection('produtos').doc();
-  b.set(prodRef, {nome, categoriaId:catRef.id, categoria:catNome, atrs});
+  b.set(prodRef, {nome, categoriaId:catRef.id, categoria:catNome, atrs, precoVenda, precoMin});
   ['pfOutro','pfSalvarBtn'].forEach(i=>{ if($(i)) $(i).disabled=true; });
   try{ await b.commit(); }
   catch(e){ console.error(e); toast('Erro ao salvar.'); ['pfOutro','pfSalvarBtn'].forEach(i=>{ if($(i)) $(i).disabled=false; }); return; }
@@ -1638,7 +1746,7 @@ function renderCatalogo(){
       return `<div class="pc" onclick="abrirProdutoForm('${p.id}')"><div class="b">
           <div class="nm">${esc(p.nome)}</div>
           <div class="atrs"><span class="chip" style="color:var(--text)">${esc(p.categoria||'—')}</span>${Object.entries(p.atrs||{}).map(([c,v])=>`<span class="chip">${esc(c)}: ${esc(v)}</span>`).join('')}</div>
-        </div><div class="r"><div class="num">${est}</div><div class="meta">em estoque${vend?` · ${vend} vend.`:''}</div></div></div>`;
+        </div><div class="r"><div class="num">${est}</div><div class="meta">em estoque${vend?` · ${vend} vend.`:''}</div>${p.precoVenda||p.precoMin?`<div class="meta num">${p.precoVenda?money(p.precoVenda):'—'}${p.precoMin?` · mín ${money(p.precoMin)}`:''}</div>`:''}</div></div>`;
     }).join('');
   $('cfgCategorias').innerHTML = !categorias.length ? `<div class="muted" style="font-size:14px">As categorias são criadas ao cadastrar o primeiro produto de cada tipo.</div>`
     : `<div class="tw"><table><thead><tr><th>Categoria</th><th>Campos</th><th class="r">Produtos</th><th></th></tr></thead><tbody>

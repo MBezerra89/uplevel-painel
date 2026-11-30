@@ -15,9 +15,10 @@
   legado.html, intocado.
 
   Coleções no Firestore:
-    categorias  { nome, campos[] }            ex.: Memória → [Marca, Tipo, Capacidade, Frequência, Modelo]
+    categorias  { nome, campos[], obrigatorios[], opcoes{campo:[...]} }
+                ex.: Memória RAM → [Marca, Uso, Modelo, Capacidade, Frequência]
     produtos    { nome, categoriaId, categoria, atrs{campo:valor} }
-    pecas       { codigo, produtoId, compraId, fornecedor, custo, dataCompra,
+    pecas       { codigo, produtoId, compraId, fornecedor, custo, dataCompra, codFabricante,
                   status, teste{resultado,obs,data}, anuncio{plataformas[],preco,data},
                   vendaId, destino{tipo,valorRecuperado,data,obs}, obs,
                   historico[{status,data}] }
@@ -180,6 +181,24 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--panel-2)}
 .campo-row input{flex:1}
 .campo-row button{flex:0 0 auto}
 #mb2{z-index:55}
+@media (min-width:761px){ .modal.wide{max-width:1000px} }
+.ln .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(108px,1fr));gap:0 8px}
+.ln .grid .fcod{grid-column:span 2}
+.ln input,.ln select{font-size:15px;padding:9px 9px}
+.ln .grid2{display:grid;grid-template-columns:90px auto minmax(140px,1fr) minmax(120px,1fr);gap:0 10px;align-items:end}
+@media (max-width:760px){ .ln .grid2{grid-template-columns:1fr 1fr} }
+.ln .field{margin-bottom:10px}
+.ln .lCalc{padding:10px 0;font-weight:600}
+.ln .lMatch{margin-top:-2px;min-height:16px}
+.ln .ln-top{display:flex;gap:10px;align-items:flex-end;padding-right:26px}
+.ln .ln-top .field{flex:0 0 220px}
+.ln .ln-top .lBusca{flex:0 1 380px;margin-bottom:10px}
+@media (max-width:760px){ .ln .ln-top{flex-direction:column-reverse;align-items:stretch} .ln .ln-top .field{flex:auto} .ln .ln-top .lBusca{flex:auto} }
+.ln.err{border-color:var(--loss);box-shadow:0 0 0 1px var(--loss)}
+.ln .seg button{padding:9px 12px}
+.ok-txt{color:var(--profit)} .new-txt{color:var(--blue-bright)}
+.kbd{font-family:'IBM Plex Mono',monospace;font-size:10.5px;border:1px solid var(--line);border-radius:4px;padding:1px 5px;color:var(--text-dim);margin-left:6px}
+@media (max-width:760px){ .kbd{display:none} }
 .notice{border:1px dashed var(--line);border-radius:10px;padding:10px 12px;font-size:13px;color:var(--text-dim);margin-bottom:12px}
 
 /* ---------- modal ---------- */
@@ -254,7 +273,7 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--panel-2)}
     <section class="view active" id="v-estoque">
       <div class="stages" id="stages"></div>
       <div class="toolbar">
-        <input id="busca" type="search" placeholder="Buscar produto, código ou fornecedor" oninput="renderEstoque()">
+        <input id="busca" type="search" placeholder="Buscar produto, código, cód. fabricante ou fornecedor" oninput="renderEstoque()">
       </div>
       <div class="filtros" id="filtrosEstoque"></div>
       <div class="list" id="listaPecas"></div>
@@ -502,7 +521,7 @@ function renderEstoque(){
   let lista = pecas.filter(fn).filter(p=>passaFiltro('estoque', p.produtoId)).filter(p=>{
     if(!q) return true;
     const pr = produtoPorId(p.produtoId);
-    return [nomeProduto(p.produtoId), p.codigo, p.fornecedor, pr?.categoria, ...Object.values(pr?.atrs||{})].join(' ').toLowerCase().includes(q);
+    return [nomeProduto(p.produtoId), p.codigo, p.fornecedor, p.codFabricante, pr?.categoria, ...Object.values(pr?.atrs||{})].join(' ').toLowerCase().includes(q);
   });
   // em estoque: mais antigas primeiro (o que está parado aparece no topo); histórico: mais recentes primeiro
   const historico = filtroStatus==='vendida'||filtroStatus==='encerrada';
@@ -520,7 +539,7 @@ function renderEstoque(){
         ${vendivel ? `<input type="checkbox" class="ck" ${selecao.has(p.id)?'checked':''} onclick="event.stopPropagation();toggleSel('${p.id}')" aria-label="Selecionar">` : ''}
         <div class="b">
           <div class="nm">${esc(nomeProduto(p.produtoId))}</div>
-          <div class="meta"><span class="mono">${esc(p.codigo)}</span> · ${statusChip(p.status)}${esc(preco)}</div>
+          <div class="meta"><span class="mono">${esc(p.codigo)}</span>${p.codFabricante?` · <span class="mono">${esc(p.codFabricante)}</span>`:''} · ${statusChip(p.status)}${esc(preco)}</div>
         </div>
         <div class="r">
           <div class="num">${money(p.custo)}</div>
@@ -551,8 +570,8 @@ function renderSelbar(){
 // =====================================================================
 // MODAL (genérico)
 // =====================================================================
-function abrirModal(html){ $('modal').innerHTML = html; $('mb').classList.add('show'); }
-function fecharModal(){ $('mb').classList.remove('show'); $('modal').innerHTML=''; }
+function abrirModal(html, largo=false){ const m=$('modal'); m.innerHTML = html; m.classList.toggle('wide', largo); m.onkeydown=null; $('mb').classList.add('show'); }
+function fecharModal(){ $('mb').classList.remove('show'); $('modal').innerHTML=''; $('modal').onkeydown=null; }
 // 2ª camada: usada para cadastrar um produto sem fechar a compra em andamento
 function abrirModal2(html){ $('modal2').innerHTML = html; $('mb2').classList.add('show'); }
 function fecharModal2(){ $('mb2').classList.remove('show'); $('modal2').innerHTML=''; }
@@ -562,79 +581,188 @@ const cab = (t, camada=1) => `<h3>${t}<button class="x" onclick="${camada===2?'f
 // =====================================================================
 // COMPRA (peça única ou lote, podendo misturar produtos)
 // =====================================================================
+// O produto é descrito na própria compra: Tipo + campos (Marca, Modelo,
+// Capacidade…). Se essa combinação já existe no catálogo, usa o produto;
+// se não existe, ele é criado junto com a compra. O código do fabricante
+// fica gravado em cada peça (não cria produto separado).
+let linhaSeq = 0;
+// preferências do aparelho (último tipo, modo do valor); se o navegador
+// bloquear o armazenamento local, vale ao menos durante a sessão
+const lsMem = {};
+const lsGet = (k,d) => { try{ const v = localStorage.getItem(k); if(v!==null) return v; }catch(e){} return lsMem[k] ?? d; };
+const lsSet = (k,v) => { lsMem[k] = v; try{ localStorage.setItem(k,v); }catch(e){} };
+
 function abrirCompra(){
   const fornecedores = [...new Set(pecas.map(p=>p.fornecedor).filter(Boolean))].sort();
+  const cods = [...new Set(pecas.map(p=>p.codFabricante).filter(Boolean))].sort();
   abrirModal(`${cab('Nova compra')}
     <datalist id="dlProdutos">${produtos.map(p=>`<option value="${esc(p.nome)}">`).join('')}</datalist>
     <datalist id="dlFornec">${fornecedores.map(f=>`<option value="${esc(f)}">`).join('')}</datalist>
+    <datalist id="dlCodFab">${cods.map(c=>`<option value="${esc(c)}">`).join('')}</datalist>
     <div class="row">
-      <div class="field"><label>Data</label><input type="date" id="cData" value="${hoje()}"></div>
+      <div class="field" style="flex:0 0 170px"><label>Data</label><input type="date" id="cData" value="${hoje()}"></div>
       <div class="field"><label>Fornecedor</label><input id="cFornec" list="dlFornec" placeholder="De quem comprou"></div>
     </div>
-    <label>Itens da compra</label>
     <div class="lines" id="cLinhas"></div>
-    <button class="btn sm" onclick="addLinhaCompra()">+ Outro produto nesta compra</button>
-    <div class="field" style="margin-top:12px"><label>Frete / custos extras da compra (R$)</label><input id="cFrete" inputmode="decimal" placeholder="0,00" oninput="resumoCompra()">
-      <div class="hint">Dividido entre as peças de forma proporcional ao valor de cada uma.</div></div>
-    <div class="field"><label>Observação</label><input id="cObs" placeholder="Opcional"></div>
+    <button class="btn sm" onclick="addLinhaCompra()">+ Outro item<span class="kbd">Enter</span></button>
+    <div class="row" style="margin-top:12px">
+      <div class="field"><label>Frete / custos extras (R$)</label><input id="cFrete" inputmode="decimal" placeholder="0,00" oninput="resumoCompra()">
+        <div class="hint">Dividido entre as peças, proporcional ao valor de cada item.</div></div>
+      <div class="field"><label>Observação</label><input id="cObs" placeholder="Opcional"></div>
+    </div>
     <div class="sum" id="cResumo"></div>
-    <div class="actions"><button class="btn ghost" onclick="fecharModal()">Cancelar</button><button class="btn primary" id="cSalvar" onclick="salvarCompra()">Registrar compra</button></div>`);
+    <div class="actions"><button class="btn ghost" onclick="fecharModal()">Cancelar</button><button class="btn primary" id="cSalvar" onclick="salvarCompra()">Registrar compra<span class="kbd" style="color:inherit;border-color:rgba(255,255,255,.4)">Ctrl+Enter</span></button></div>`, true);
+  // Enter num campo de texto = novo item · Ctrl+Enter = registrar
+  $('modal').onkeydown = e => {
+    if(e.key!=='Enter') return;
+    if(e.ctrlKey||e.metaKey){ e.preventDefault(); salvarCompra(); }
+    else if(e.target.tagName==='INPUT' && e.target.closest('#cLinhas') && !e.target.classList.contains('lBusca')){ e.preventDefault(); addLinhaCompra(); }
+  };
   addLinhaCompra();
 }
+
+// Novo item começa com o mesmo Tipo e campos do item anterior (para
+// cadastrar variações rápido, só trocando o que muda). Qtd, valor e
+// código do fabricante começam vazios.
 function addLinhaCompra(){
-  const d = document.createElement('div'); d.className='ln';
-  d.innerHTML = `<button class="rm" onclick="this.parentElement.remove();resumoCompra()" aria-label="Remover">×</button>
-    <div class="field"><label>Produto</label><input class="lProd" list="dlProdutos" placeholder="Digite para buscar no catálogo" oninput="resumoCompra()"></div>
-    <div class="row">
-      <div class="field" style="flex:0 0 90px"><label>Qtd</label><input class="lQtd" inputmode="numeric" value="1" oninput="resumoCompra()"></div>
-      <div class="field"><label>Valor pago (total da linha)</label><input class="lValor" inputmode="decimal" placeholder="0,00" oninput="resumoCompra()"></div>
-    </div>
-    <div class="lNovo notice" style="display:none;margin:0">Não está no catálogo. <button class="btn sm" style="margin-left:6px" onclick="cadastrarDaCompra(this)">Cadastrar produto</button></div>`;
-  $('cLinhas').appendChild(d); resumoCompra();
-  d.querySelector('.lProd').focus();
+  const k = 'l'+(++linhaSeq);
+  const ant = [...document.querySelectorAll('#cLinhas .ln')].pop();
+  const pa = ant ? lerLinha(ant) : null;
+  const ultimo = lsGet('up.ultimoTipo','');
+  const st = {catId: pa?.catId || (tipoPorId(ultimo) ? ultimo : ''), tipoNovoNome: pa?.tipoNovoNome||'', valores: {...(pa?.valores||{})},
+              qtd:'1', valor:'', cod:'', modo: pa?.modo || lsGet('up.modoValor','unit')};
+  const d = document.createElement('div'); d.className='ln'; d.id=k;
+  $('cLinhas').appendChild(d);
+  desenharLinha(k, st);
+  const foco = st.catId ? (d.querySelector(`#${k}c${camposDoTipo(st.catId).length-1}-o`)?.style.display!=='none' ? d.querySelector(`#${k}c${camposDoTipo(st.catId).length-1}-o`) : d.querySelector('.lQtd')) : d.querySelector('.lTipo');
+  setTimeout(()=>foco?.focus(), 0);
 }
-function lerLinhasCompra(){
-  return [...document.querySelectorAll('#cLinhas .ln')].map(el=>({
-    el, nome: el.querySelector('.lProd').value.trim(),
-    qtd: Math.floor(num(el.querySelector('.lQtd').value)),
-    valor: num(el.querySelector('.lValor').value),
-  }));
+function camposDoTipo(catId){ if(!catId) return []; if(catId==='__novo__') return CAMPOS_PADRAO; return tipoPorId(catId)?.campos || []; }
+function desenharLinha(k, st){
+  const d = $(k), tipos = tiposDisponiveis(), t = st.catId==='__novo__' ? null : tipoPorId(st.catId);
+  const campos = camposDoTipo(st.catId), obrig = t?.obrigatorios || [];
+  const catValores = st.catId==='__novo__' ? null : st.catId;
+  d.dataset.modo = st.modo;
+  const unit = st.modo==='unit';
+  d.innerHTML = `<button class="rm" onclick="this.parentElement.remove();resumoCompra()" aria-label="Remover item">×</button>
+    <div class="ln-top">
+      <div class="field"><label>Tipo *</label>
+        <select class="lTipo" onchange="trocarTipo('${k}',this.value)"><option value="">Selecione…</option>
+          ${tipos.map(x=>`<option value="${esc(x.id)}" ${x.id===st.catId?'selected':''}>${esc(x.nome)}</option>`).join('')}
+          <option value="__novo__" ${st.catId==='__novo__'?'selected':''}>+ Outro tipo…</option></select>
+        ${st.catId==='__novo__'?`<input class="lTipoNovo" style="margin-top:6px" placeholder="Ex.: Processador" value="${esc(st.tipoNovoNome)}" oninput="resumoCompra()">`:''}
+      </div>
+      ${produtos.length?`<input class="lBusca" list="dlProdutos" placeholder="Atalho: buscar produto já cadastrado…" onchange="usarProdutoNaLinha('${k}',this.value)">`:''}
+    </div>
+    <div class="grid">
+      ${campos.map((c,i)=>campoSelect(k+'c'+i, c, st.valores[c]||'', catValores, 'resumoCompra()', obrig.includes(c))).join('')}
+      ${st.catId?`<div class="field fcod"><label>Cód. fabricante</label><input class="lCod mono" list="dlCodFab" value="${esc(st.cod)}" placeholder="Opcional" autocomplete="off"></div>`:''}
+    </div>
+    <div class="grid2">
+      <div class="field"><label>Qtd *</label><input class="lQtd" inputmode="numeric" value="${esc(st.qtd)}" oninput="resumoCompra()"></div>
+      <div class="field"><label>Informar valor</label><div class="seg"><button type="button" class="${unit?'active':''}" onclick="modoValor('${k}','unit')">Unitário</button><button type="button" class="${unit?'':'active'}" onclick="modoValor('${k}','total')">Total</button></div></div>
+      <div class="field"><label>${unit?'Valor por peça':'Valor total do item'} (R$) *</label><input class="lValor" inputmode="decimal" placeholder="0,00" value="${esc(st.valor)}" oninput="resumoCompra()"></div>
+      <div class="field"><label>${unit?'Total do item':'Valor por peça'}</label><div class="lCalc num">—</div></div>
+    </div>
+    <div class="lMatch hint"></div>`;
+  resumoCompra();
+}
+function lerLinha(d){
+  const k = d.id, catId = d.querySelector('.lTipo')?.value || '';
+  const valores = {};
+  camposDoTipo(catId).forEach((c,i)=>{ const v = valorCampo(k+'c'+i); if(v) valores[c] = v; });
+  return {k, catId, tipoNovoNome: d.querySelector('.lTipoNovo')?.value.trim() || '', valores,
+          cod: d.querySelector('.lCod')?.value.trim() || '', qtd: d.querySelector('.lQtd')?.value ?? '1',
+          valor: d.querySelector('.lValor')?.value ?? '', modo: d.dataset.modo || 'unit'};
+}
+function trocarTipo(k, catId){ const st = lerLinha($(k)); st.catId = catId; desenharLinha(k, st); lsSet('up.ultimoTipo', catId); }
+// troca unitário ↔ total convertendo o que já foi digitado
+function modoValor(k, modo){
+  const st = lerLinha($(k)); if(st.modo===modo) return;
+  const v = num(st.valor), q = Math.floor(num(st.qtd));
+  if(String(st.valor).trim()!=='' && q>0) st.valor = n2(modo==='total' ? v*q : v/q);
+  st.modo = modo; lsSet('up.modoValor', modo); desenharLinha(k, st);
+}
+function usarProdutoNaLinha(k, nome){
+  const p = produtos.find(x=>x.nome.toLowerCase()===String(nome).trim().toLowerCase()); if(!p) return;
+  const st = lerLinha($(k)); st.catId = p.categoriaId; st.valores = {...(p.atrs||{})}; desenharLinha(k, st);
+  $(k).querySelector('.lQtd').focus();
+}
+const mesmoAtrs = (a,b) => { const ka=Object.keys(a).filter(x=>a[x]), kb=Object.keys(b).filter(x=>b[x]);
+  return ka.length===kb.length && ka.every(x=>String(a[x]).toLowerCase()===String(b[x]||'').toLowerCase()); };
+// Monta a especificação do item e procura o produto igual no catálogo
+function specDaLinha(st){
+  const novo = st.catId==='__novo__';
+  const t = novo ? {nome:st.tipoNovoNome, campos:CAMPOS_PADRAO, obrigatorios:[], opcoes:{}} : tipoPorId(st.catId);
+  if(!t || !t.nome) return {t:null, atrs:{}, nome:'', prod:null, realCat:null};
+  const realCat = categorias.find(c=>c.id===st.catId) || categorias.find(c=>c.nome.toLowerCase()===t.nome.toLowerCase());
+  const atrs = {}; t.campos.forEach(c=>{ const v = normalizar(c, st.valores[c], realCat?.id || (novo?null:st.catId)); if(v) atrs[c]=v; });
+  const nome = [t.nome, ...t.campos.map(c=>atrs[c]).filter(Boolean)].join(' ');
+  const prod = realCat ? produtos.find(p=>p.categoriaId===realCat.id && mesmoAtrs(p.atrs||{}, atrs)) : null;
+  return {t, atrs, nome, prod, realCat};
 }
 function resumoCompra(){
-  const ls = lerLinhasCompra(), frete = num($('cFrete')?.value);
-  ls.forEach(l=>{ const novo = l.nome && !produtos.some(p=>p.nome.toLowerCase()===l.nome.toLowerCase()); l.el.querySelector('.lNovo').style.display = novo?'block':'none'; });
-  const qtd = ls.reduce((s,l)=>s+(l.qtd>0?l.qtd:0),0), val = ls.reduce((s,l)=>s+l.valor,0);
-  $('cResumo').innerHTML = `<div><span>Peças</span><span class="num">${qtd}</span></div>
+  const ds = [...document.querySelectorAll('#cLinhas .ln')]; if(!$('cResumo')) return;
+  let pecasN=0, val=0; const frete = num($('cFrete')?.value);
+  ds.forEach(d=>{
+    const st = lerLinha(d), q = Math.floor(num(st.qtd)), v = num(st.valor), preenchido = String(st.valor).trim()!=='';
+    const total = st.modo==='unit' ? v*q : v;
+    d.querySelector('.lCalc').textContent = !preenchido||!(q>0) ? '—' : money(st.modo==='unit' ? total : total/q);
+    if(q>0){ pecasN+=q; val+=total; }
+    const sp = specDaLinha(st), m = d.querySelector('.lMatch');
+    if(!sp.t || !Object.keys(sp.atrs).length) m.innerHTML = '';
+    else if(sp.prod){ const est = pecas.filter(x=>x.produtoId===sp.prod.id && EM_ESTOQUE.includes(x.status)).length;
+      m.innerHTML = `<span class="ok-txt">✓ Já cadastrado:</span> ${esc(sp.prod.nome)} · ${est} em estoque`; }
+    else m.innerHTML = `<span class="new-txt">✚ Produto novo:</span> ${esc(sp.nome)} — será criado no catálogo`;
+  });
+  $('cResumo').innerHTML = `<div><span>Peças</span><span class="num">${pecasN}</span></div>
     <div><span>Produtos</span><span class="num">${money(val)}</span></div>
     <div><span>Frete / extras</span><span class="num">${money(frete)}</span></div>
     <div class="tot"><span>Total da compra</span><span class="num">${money(val+frete)}</span></div>
-    ${ls.length===1 && qtd>0 ? `<div class="muted"><span>Custo por peça</span><span class="num">${money((val+frete)/qtd)}</span></div>` : ''}`;
+    ${pecasN>0 ? `<div class="muted"><span>Custo médio por peça</span><span class="num">${money((val+frete)/pecasN)}</span></div>` : ''}`;
 }
-// Abre o cadastro de produto por cima da compra; ao salvar, preenche a linha
-function cadastrarDaCompra(btn){
-  const input = btn.closest('.ln').querySelector('.lProd');
-  abrirProdutoForm(null, {camada:2, onSave: nome => { input.value = nome; $('dlProdutos').innerHTML = produtos.map(p=>`<option value="${esc(p.nome)}">`).join(''); resumoCompra(); }});
+function erroLinha(d, msg){
+  toast(msg); d.scrollIntoView?.({block:'center', behavior:'smooth'});
+  d.classList.add('err'); setTimeout(()=>d.classList.remove('err'), 2000);
 }
 async function salvarCompra(){
-  const ls = lerLinhasCompra().filter(l=>l.nome||l.valor);
+  const ds = [...document.querySelectorAll('#cLinhas .ln')];
   const frete = num($('cFrete').value), data = $('cData').value || hoje(), fornecedor = $('cFornec').value.trim(), obs = $('cObs').value.trim();
-  if(!ls.length) return toast('Adicione pelo menos um produto.');
-  for(const l of ls){
-    if(!l.nome) return toast('Informe o nome de todos os produtos.');
-    if(!(l.qtd>0) || l.qtd>500) return toast('Quantidade inválida em "'+l.nome+'".');
-    if(l.valor<0) return toast('Valor inválido em "'+l.nome+'".');
+  if(!ds.length) return toast('Adicione pelo menos um item.');
+  const itens = [];
+  for(const [i,d] of ds.entries()){
+    const st = lerLinha(d), n = ds.length>1 ? `Item ${i+1}: ` : '';
+    if(!st.catId) return erroLinha(d, n+'escolha o Tipo.');
+    if(st.catId==='__novo__' && !st.tipoNovoNome) return erroLinha(d, n+'informe o nome do novo tipo.');
+    const sp = specDaLinha(st);
+    const falta = (sp.t.obrigatorios||[]).filter(c=>!sp.atrs[c]);
+    if(falta.length) return erroLinha(d, n+'preencha '+falta.join(' e ')+'.');
+    if(!Object.keys(sp.atrs).length) return erroLinha(d, n+'preencha pelo menos um campo do produto.');
+    const q = Math.floor(num(st.qtd));
+    if(!(q>0) || q>500) return erroLinha(d, n+'quantidade inválida.');
+    if(String(st.valor).trim()==='') return erroLinha(d, n+`informe o valor ${st.modo==='unit'?'unitário':'total'}.`);
+    const v = num(st.valor); if(v<0) return erroLinha(d, n+'valor inválido.');
+    itens.push({sp, qtd:q, total: r2(st.modo==='unit' ? v*q : v), cod: st.cod});
   }
   if(frete<0) return toast('Frete inválido.');
 
-  // custo por peça: valor da linha / qtd + parte do frete proporcional ao valor
-  const fretes = ratear(frete, ls.map(l=>l.valor));
-  const totalPecas = ls.reduce((s,l)=>s+l.qtd,0);
-  // todo produto da compra precisa existir no catálogo
-  for(const l of ls){
-    const ex = produtos.find(p=>p.nome.toLowerCase()===l.nome.toLowerCase());
-    if(!ex) return toast(`"${l.nome}" não está no catálogo — toque em "Cadastrar produto".`);
-    l.produtoId = ex.id;
-  }
+  // Resolve categorias e produtos novos ANTES da transação, com ids fixos:
+  // se a transação precisar repetir, nada duplica; dois itens com a mesma
+  // especificação nova viram um produto só.
+  const novasCats = {}, novosProds = {};
+  itens.forEach(it=>{
+    let catId = it.sp.realCat?.id;
+    if(!catId){ const key = it.sp.t.nome.toLowerCase();
+      novasCats[key] ||= {id: db.collection('categorias').doc().id, nome: it.sp.t.nome, campos:[...it.sp.t.campos], obrigatorios:[...(it.sp.t.obrigatorios||[])], opcoes:{...(it.sp.t.opcoes||{})}};
+      catId = novasCats[key].id; }
+    it.catId = catId;
+    if(it.sp.prod) it.produtoId = it.sp.prod.id;
+    else { const key = catId+'|'+JSON.stringify(Object.entries(it.sp.atrs).map(([a,b])=>[a,String(b).toLowerCase()]).sort());
+      novosProds[key] ||= {id: db.collection('produtos').doc().id, nome: it.sp.nome, categoriaId: catId, categoria: it.sp.t.nome, atrs: it.sp.atrs};
+      it.produtoId = novosProds[key].id; }
+  });
+  const fretes = ratear(frete, itens.map(it=>it.total));
+  const totalPecas = itens.reduce((s,it)=>s+it.qtd,0);
   $('cSalvar').disabled = true;
   try{
     await db.runTransaction(async tx=>{
@@ -643,22 +771,25 @@ async function salvarCompra(){
       let cod = (cfg.exists && cfg.data().proximoCodigo) || 1;
       const compraRef = db.collection('compras').doc();
       const linhas = [], pecaIds = [];
-      ls.forEach((l,i)=>{
-        const produtoId = l.produtoId;
-        const custos = ratear(r2(l.valor + fretes[i]), Array(l.qtd).fill(1));
-        for(let k=0;k<l.qtd;k++){
+      Object.values(novasCats).forEach(c=>{ const {id, ...dados} = c; tx.set(db.collection('categorias').doc(id), dados); });
+      Object.values(novosProds).forEach(p=>{ const {id, ...dados} = p; tx.set(db.collection('produtos').doc(id), dados); });
+      itens.forEach((it,i)=>{
+        const custos = ratear(r2(it.total + fretes[i]), Array(it.qtd).fill(1));
+        for(let k=0;k<it.qtd;k++){
           const pr = db.collection('pecas').doc(); pecaIds.push(pr.id);
-          tx.set(pr, {codigo:fmtCodigo(cod++), produtoId, compraId:compraRef.id, fornecedor, custo:custos[k], dataCompra:data,
-            status:'comprada', obs:'', historico:[{status:'comprada', data}]});
+          tx.set(pr, {codigo:fmtCodigo(cod++), produtoId:it.produtoId, compraId:compraRef.id, fornecedor, custo:custos[k], dataCompra:data,
+            codFabricante: it.cod || '', status:'comprada', obs:'', historico:[{status:'comprada', data}]});
         }
-        linhas.push({produtoId, qtd:l.qtd, valor:l.valor});
+        linhas.push({produtoId:it.produtoId, qtd:it.qtd, valor:it.total, codFabricante: it.cod || ''});
       });
-      tx.set(compraRef, {data, fornecedor, frete, total:r2(ls.reduce((s,l)=>s+l.valor,0)+frete), linhas, pecaIds, obs});
+      tx.set(compraRef, {data, fornecedor, frete, total:r2(itens.reduce((s,it)=>s+it.total,0)+frete), linhas, pecaIds, obs});
       tx.set(cfgRef, {proximoCodigo:cod}, {merge:true});
     });
-    fecharModal(); toast(`Compra registrada: ${totalPecas} peça(s) aguardando teste.`);
+    lsSet('up.ultimoTipo', itens[itens.length-1].catId);
+    const nNovos = Object.keys(novosProds).length;
+    fecharModal(); toast(`Compra registrada: ${totalPecas} peça(s) aguardando teste${nNovos?` · ${nNovos} produto(s) novo(s) no catálogo`:''}.`);
     filtroStatus='comprada'; renderEstoque();
-  }catch(e){ console.error(e); toast('Erro ao registrar. Nada foi gravado — tente novamente.'); $('cSalvar').disabled=false; }
+  }catch(e){ console.error(e); toast('Erro ao registrar. Nada foi gravado — tente novamente.'); const b=$('cSalvar'); if(b) b.disabled=false; }
 }
 
 // =====================================================================
@@ -687,6 +818,7 @@ function abrirPeca(id){
       <dt>Custo</dt><dd class="num">${money(p.custo)}</dd>
       <dt>Comprada em</dt><dd>${dataBR(p.dataCompra)} <span class="muted">(${dias(p.dataCompra, p.status==='vendida'&&venda?venda.data:null)} dias${p.status==='vendida'?' até vender':''})</span></dd>
       <dt>Fornecedor</dt><dd>${esc(p.fornecedor||'—')}</dd>
+      ${p.codFabricante ? `<dt>Cód. fabricante</dt><dd class="mono">${esc(p.codFabricante)}</dd>` : ''}
       ${p.teste ? `<dt>Teste</dt><dd>${p.teste.resultado==='aprovada'?'<span class="profit">Aprovada</span>':'<span class="loss">Reprovada</span>'} em ${dataBR(p.teste.data)}${p.teste.obs?`<div class="muted" style="font-size:13px">${esc(p.teste.obs)}</div>`:''}</dd>` : ''}
       ${p.anuncio ? `<dt>Anúncio</dt><dd>${esc((p.anuncio.plataformas||[]).join(', ')||'—')}${p.anuncio.preco?` · ${money(p.anuncio.preco)}`:''}</dd>` : ''}
       ${item ? `<dt>Venda</dt><dd>${esc(venda.plataforma)} · ${money(item.valor)}<div class="${item.lucro>=0?'profit':'loss'} num" style="font-size:13px">lucro ${money(item.lucro)} (${pct(item.custo>0?item.lucro/item.custo*100:0)} s/ custo)</div></dd>` : ''}
@@ -699,6 +831,7 @@ function abrirPeca(id){
       ${podeEditar ? `<div class="row" style="margin-top:12px">
         <div class="field"><label>Custo (R$)</label><input id="eCusto" inputmode="decimal" value="${n2(p.custo)}"></div>
         <div class="field"><label>Fornecedor</label><input id="eFornec" value="${esc(p.fornecedor||'')}"></div></div>
+        <div class="field"><label>Cód. fabricante</label><input id="eCod" class="mono" value="${esc(p.codFabricante||'')}"></div>
         <div class="field"><label>Observação</label><input id="eObs" value="${esc(p.obs||'')}"></div>
         <div class="actions" style="margin-top:4px">
           <button class="btn danger sm" onclick="excluirPeca('${id}')">Excluir peça</button>
@@ -790,7 +923,7 @@ async function desfazerDestino(id){
 async function editarPeca(id){
   const custo = num($('eCusto').value);
   if(custo<0) return toast('Custo inválido.');
-  try{ await db.collection('pecas').doc(id).update({custo:r2(custo), fornecedor:$('eFornec').value.trim(), obs:$('eObs').value.trim()}); fecharModal(); toast('Peça atualizada.'); }
+  try{ await db.collection('pecas').doc(id).update({custo:r2(custo), fornecedor:$('eFornec').value.trim(), codFabricante:$('eCod').value.trim(), obs:$('eObs').value.trim()}); fecharModal(); toast('Peça atualizada.'); }
   catch(e){ console.error(e); toast('Erro ao salvar.'); }
 }
 async function excluirPeca(id){
@@ -1124,27 +1257,56 @@ async function excluirProduto(id){
 // todos os valores que você já usou. Escolha "Outro…" para digitar um
 // novo, e ele passa a aparecer nas opções e nos filtros dali em diante.
 // =====================================================================
-const CAMPOS_PADRAO = ['Marca','Tipo','Modelo'];
+const CAMPOS_PADRAO = ['Marca','Modelo'];
+// Tipos prontos: aparecem na lista mesmo antes de existirem; a categoria é
+// criada no primeiro cadastro. "opcoes" são sugestões iniciais — os valores
+// que você usar (via "Outro…") se somam a elas.
+const TIPOS_PADRAO = [
+  {nome:'Memória RAM', campos:['Marca','Uso','Modelo','Capacidade','Frequência'], obrigatorios:['Modelo','Capacidade'],
+   opcoes:{Uso:['Servidor','Desktop','Notebook'], Modelo:['DDR3','DDR4','DDR5']}},
+  {nome:'Armazenamento', campos:['Marca','Interface','Capacidade','Formato'], obrigatorios:['Interface','Capacidade'],
+   opcoes:{Interface:['SSD SATA','SSD NVMe','HDD SATA','HDD SAS'], Formato:['2.5"','3.5"','M.2']}},
+];
+// categorias existentes + tipos prontos ainda não criados (id "tpl:<nome>")
+function tiposDisponiveis(){
+  const ts = categorias.map(c=>({id:c.id, nome:c.nome, campos:c.campos||[], obrigatorios:c.obrigatorios||[], opcoes:c.opcoes||{}}));
+  TIPOS_PADRAO.forEach(t=>{ if(!ts.some(c=>c.nome.toLowerCase()===t.nome.toLowerCase())) ts.push({id:'tpl:'+t.nome, ...t, template:true}); });
+  return ts.sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR'));
+}
+const tipoPorId = id => id ? tiposDisponiveis().find(t=>t.id===id) : null;
+// Padroniza o que foi digitado: "16 gb" → "16GB", "2666 MHz" → "2666", e
+// "samsung" → "Samsung" se já existir assim — evita opções duplicadas.
+function normalizar(campo, v, catId){
+  v = String(v||'').trim().replace(/\s+/g,' '); if(!v) return '';
+  const m = v.match(/^(\d+(?:[.,]\d+)?)\s*(gb|tb|mb)$/i); if(m) v = m[1]+m[2].toUpperCase();
+  if(/^frequ/i.test(campo)){ const f = v.match(/^(\d+)\s*(mhz|mt\/s)?$/i); if(f) v = f[1]; }
+  return valoresCampo(campo, catId).find(o=>o.toLowerCase()===v.toLowerCase()) || v;
+}
 const ordenarValores = a => a.sort((x,y)=>String(x).localeCompare(String(y),'pt-BR',{numeric:true}));
-// valores já usados em um campo (pelo nome do campo, em todas as categorias —
-// assim "Marca: Samsung" cadastrada em Memória já aparece em SSD)
-const valoresCampo = campo => ordenarValores([...new Set(produtos.map(p=>p.atrs?.[campo]).filter(Boolean))]);
+// Opções de um campo: sugestões do tipo + valores já usados NAQUELA categoria
+// (16GB de memória não se mistura com 1TB de armazenamento). A Marca é a
+// exceção: é compartilhada entre todas as categorias.
+const valoresCampo = (campo, catId) => {
+  const t = catId ? tipoPorId(catId) : null;
+  const usados = produtos.filter(p=>campo==='Marca' || !catId || p.categoriaId===catId).map(p=>p.atrs?.[campo]).filter(Boolean);
+  return ordenarValores([...new Set([...(t?.opcoes?.[campo]||[]), ...usados])]);
+};
 
 // Um campo "select que cresce": opções já usadas + "Outro…" (texto livre).
 // Sem nenhum valor ainda, mostra direto o campo de texto.
-function campoSelect(id, campo, valor){
-  const ops = valoresCampo(campo);
+function campoSelect(id, campo, valor, catId=null, cb='pfNome()', obrig=false){
+  const ops = valoresCampo(campo, catId);
+  if(valor){ const ex = ops.find(o=>o.toLowerCase()===String(valor).toLowerCase()); if(ex) valor = ex; }
   const outro = !ops.length || (valor && !ops.includes(valor));
-  return `<div class="field"><label>${esc(campo)}</label>
-    ${ops.length ? `<select id="${id}" onchange="campoMudou('${id}')">
+  return `<div class="field"><label>${esc(campo)}${obrig?' *':''}</label>
+    ${ops.length ? `<select id="${id}" onchange="campoMudou('${id}');${cb}">
       <option value="">—</option>${ops.map(o=>`<option ${o===valor?'selected':''} value="${esc(o)}">${esc(o)}</option>`).join('')}
       <option value="__outro__" ${outro?'selected':''}>Outro…</option></select>` : ''}
-    <input id="${id}-o" placeholder="${ops.length?'Digite o novo valor':'Digite o primeiro valor'}" value="${outro?esc(valor):''}" style="${outro?'':'display:none;'}${ops.length?'margin-top:6px':''}" oninput="pfNome()" autocomplete="off"></div>`;
+    <input id="${id}-o" placeholder="${ops.length?'Digite o novo valor':'Digite o primeiro valor'}" value="${outro?esc(valor):''}" style="${outro?'':'display:none;'}${ops.length?'margin-top:6px':''}" oninput="${cb}" autocomplete="off"></div>`;
 }
 function campoMudou(id){
   const o = $(id).value==='__outro__'; $(id+'-o').style.display = o?'block':'none';
   if(o) $(id+'-o').focus(); else $(id+'-o').value='';
-  pfNome();
 }
 function valorCampo(id){ const sel=$(id), inp=$(id+'-o'); if(!sel || sel.value==='__outro__') return (inp?.value||'').trim(); return sel.value; }
 
@@ -1154,14 +1316,14 @@ function abrirProdutoForm(id, opts={}){
   const p = id ? produtoPorId(id) : null;
   const catId = p?.categoriaId || ultimaCategoria || categorias[0]?.id || '__nova__';
   pf = {camada: opts.camada||1, id: id||null, onSave: opts.onSave||null, nomeEditado: !!p, nome: p?.nome||'',
-        catId: categorias.some(c=>c.id===catId) ? catId : '__nova__', novaCatNome:'', valores: {...(p?.atrs||{})}};
+        catId: tipoPorId(catId) ? catId : (tiposDisponiveis()[0]?.id || '__nova__'), novaCatNome:'', valores: {...(p?.atrs||{})}};
   pf.campos = camposDaCategoria(pf.catId);
   desenharProdForm();
 }
-const camposDaCategoria = id => [...(categorias.find(c=>c.id===id)?.campos || CAMPOS_PADRAO)];
+const camposDaCategoria = id => [...(tipoPorId(id)?.campos || CAMPOS_PADRAO)];
 function pfLer(){ if(!pf) return; pf.campos.forEach((c,i)=>{ if($('pfc'+i) || $('pfc'+i+'-o')) pf.valores[c] = valorCampo('pfc'+i); }); }
 function nomeAuto(){
-  const cat = pf.catId==='__nova__' ? pf.novaCatNome.trim() : (categorias.find(c=>c.id===pf.catId)?.nome||'');
+  const cat = pf.catId==='__nova__' ? pf.novaCatNome.trim() : (tipoPorId(pf.catId)?.nome||'');
   return [cat, ...pf.campos.map(c=>pf.valores[c]).filter(Boolean)].join(' ').replace(/\s+/g,' ').trim();
 }
 function pfNome(){ pfLer(); if(!pf.nomeEditado){ pf.nome = nomeAuto(); const el=$('pfNome'); if(el) el.value = pf.nome; } }
@@ -1170,12 +1332,12 @@ function desenharProdForm(){
   const html = `${cab(pf.id?'Editar produto':'Novo produto', pf.camada)}
     <div class="field"><label>Categoria</label>
       <select id="pfCat" onchange="pfLer();pf.catId=this.value;pf.campos=camposDaCategoria(this.value);desenharProdForm()">
-        ${categorias.map(c=>`<option value="${c.id}" ${c.id===pf.catId?'selected':''}>${esc(c.nome)}</option>`).join('')}
+        ${tiposDisponiveis().map(c=>`<option value="${esc(c.id)}" ${c.id===pf.catId?'selected':''}>${esc(c.nome)}</option>`).join('')}
         <option value="__nova__" ${nova?'selected':''}>+ Nova categoria…</option></select>
       ${nova?`<input id="pfCatNome" style="margin-top:6px" placeholder="Ex.: Memória, Processador, SSD, Servidor" value="${esc(pf.novaCatNome)}" oninput="pf.novaCatNome=this.value;pfNome()">
         <div class="hint">Campos iniciais: ${CAMPOS_PADRAO.join(', ')}. Adicione outros abaixo (ex.: Capacidade, Frequência).</div>`:''}
     </div>
-    ${pf.campos.map((c,i)=>campoSelect('pfc'+i, c, pf.valores[c]||'')).join('')}
+    ${pf.campos.map((c,i)=>campoSelect('pfc'+i, c, pf.valores[c]||'', nova?null:pf.catId, 'pfNome()', (tipoPorId(pf.catId)?.obrigatorios||[]).includes(c))).join('')}
     <button class="btn sm" onclick="pfAddCampo()">+ Campo nesta categoria</button>
     <div class="field" style="margin-top:14px"><label>Nome do produto</label>
       <input id="pfNome" value="${esc(pf.nome)}" oninput="pf.nomeEditado=true;pf.nome=this.value">
@@ -1202,25 +1364,28 @@ function pfAddCampo(){
 async function pfSalvar(continuar){
   pfLer(); pfNome();
   const nova = pf.catId==='__nova__';
-  const cat = nova ? null : categorias.find(c=>c.id===pf.catId);
+  const cat = nova ? null : tipoPorId(pf.catId);
+  const criar = nova || !!cat?.template;   // categoria nova ou tipo pronto ainda não criado
   const catNome = nova ? pf.novaCatNome.trim() : cat?.nome;
   if(!catNome) return toast('Informe a categoria.');
-  if(nova && categorias.some(c=>c.nome.toLowerCase()===catNome.toLowerCase())) return toast('Essa categoria já existe — selecione na lista.');
-  const atrs = {}; pf.campos.forEach(c=>{ if(pf.valores[c]) atrs[c] = pf.valores[c]; });
+  if(nova && tiposDisponiveis().some(c=>c.nome.toLowerCase()===catNome.toLowerCase())) return toast('Essa categoria já existe — selecione na lista.');
+  const atrs = {}; pf.campos.forEach(c=>{ const v = normalizar(c, pf.valores[c], criar?null:pf.catId); if(v) atrs[c] = v; });
   if(!Object.keys(atrs).length) return toast('Preencha pelo menos um campo.');
+  const falta = (cat?.obrigatorios||[]).filter(c=>pf.campos.includes(c) && !atrs[c]);
+  if(falta.length) return toast('Preencha '+falta.join(' e ')+'.');
   const nome = (pf.nome||'').trim().replace(/\s+/g,' ');
   if(!nome) return toast('Informe o nome do produto.');
   if(produtos.some(p=>p.id!==pf.id && p.nome.toLowerCase()===nome.toLowerCase())) return toast('Já existe um produto com esse nome no catálogo.');
   const b = db.batch();
-  const catRef = nova ? db.collection('categorias').doc() : db.collection('categorias').doc(pf.catId);
-  if(nova) b.set(catRef, {nome:catNome, campos:pf.campos});
+  const catRef = criar ? db.collection('categorias').doc() : db.collection('categorias').doc(pf.catId);
+  if(criar) b.set(catRef, {nome:catNome, campos:pf.campos, obrigatorios:cat?.obrigatorios||[], opcoes:cat?.opcoes||{}});
   else if(JSON.stringify(cat.campos||[])!==JSON.stringify(pf.campos)) b.update(catRef, {campos:pf.campos});
   const prodRef = pf.id ? db.collection('produtos').doc(pf.id) : db.collection('produtos').doc();
   b.set(prodRef, {nome, categoriaId:catRef.id, categoria:catNome, atrs});
   ['pfOutro','pfSalvarBtn'].forEach(i=>{ if($(i)) $(i).disabled=true; });
   try{ await b.commit(); }
   catch(e){ console.error(e); toast('Erro ao salvar.'); ['pfOutro','pfSalvarBtn'].forEach(i=>{ if($(i)) $(i).disabled=false; }); return; }
-  ultimaCategoria = catRef.id;
+  ultimaCategoria = catRef.id; pf.valores = {...pf.valores, ...atrs};
   if(pf.onSave) pf.onSave(nome);
   if(continuar){
     // mantém categoria e valores: para a próxima variação, só troque o que muda

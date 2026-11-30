@@ -25,12 +25,18 @@ service cloud.firestore {
         ];
     }
 
-    // Estoque (inclui custo) — só admin
+    // ---- Painel v2 (controle por peça) — tudo só admin ----
+    match /produtos/{id}    { allow read, write: if isAdmin(); }
+    match /pecas/{id}       { allow read, write: if isAdmin(); }
+    match /compras/{id}     { allow read, write: if isAdmin(); }
+    match /vendas/{id}      { allow read, write: if isAdmin(); }
+    match /plataformas/{id} { allow read, write: if isAdmin(); }
+    match /config/{id}      { allow read, write: if isAdmin(); }
+
+    // ---- Painel antigo (legado.html) — mantido só para consulta ----
     match /inventory/{itemId} {
       allow read, write: if isAdmin();
     }
-
-    // Entradas e saídas (inclui nome/telefone de clientes) — só admin
     match /movements/{movId} {
       allow read, write: if isAdmin();
     }

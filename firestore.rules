@@ -1,0 +1,50 @@
+rules_version = '2';
+
+// ============================================================================
+// REGRAS DE SEGURANÇA DO FIRESTORE — UpLevel Painel
+// ============================================================================
+// Este arquivo é a cópia versionada das regras. Ele NÃO é aplicado sozinho:
+// para valer, cole o conteúdo em Firebase Console → Firestore → Rules →
+// Publicar (ou use `firebase deploy --only firestore:rules`).
+//
+// Só os UIDs listados em isAdmin() podem ler/gravar estoque e movimentações.
+// "Estar logado" não basta: o Firebase permite criar conta pela API mesmo
+// sem tela de cadastro, então qualquer pessoa poderia virar "logada".
+//
+// Onde achar o seu UID: Firebase Console → Authentication → Users →
+// coluna "User UID".
+// ============================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAdmin() {
+      return request.auth != null
+        && request.auth.uid in [
+          'COLE_SEU_UID_AQUI'
+        ];
+    }
+
+    // Estoque (inclui custo) — só admin
+    match /inventory/{itemId} {
+      allow read, write: if isAdmin();
+    }
+
+    // Entradas e saídas (inclui nome/telefone de clientes) — só admin
+    match /movements/{movId} {
+      allow read, write: if isAdmin();
+    }
+
+    // Catálogo público (sem custo, sem quantidade exata) — lido pela
+    // homepage sem login; só o painel (admin) grava
+    match /catalog/{itemId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Qualquer outra coleção: bloqueada
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -817,12 +817,18 @@ let inventory = [];   // lista de itens do estoque — ver modelo de dados no to
 let movements = [];   // lista de entradas e saídas — ver modelo de dados no topo do arquivo
 let moveType = 'entrada';    // qual aba está ativa no modal de movimentação: 'entrada' ou 'saida'
 let editingItemId = null;    // id do item sendo editado no modal de item (null = criando um novo)
-let listenersAttached = false; // evita registrar os listeners do Firestore mais de uma vez
+let unsubscribers = [];       // funções para desligar os listeners do Firestore (usadas no logout)
 
 // Formata número como "1.234,56" (padrão brasileiro)
 const fmt = n => (Number(n)||0).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
 // Formata número como "R$ 1.234,56"
 const money = n => 'R$ ' + fmt(n);
+// Escapa texto para inserir com segurança dentro de HTML (innerHTML).
+// Sem isso, um nome com "<" ou aspas quebra a tabela — ou executa código.
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// Data de hoje no fuso LOCAL (ex: Brasília) no formato AAAA-MM-DD.
+// toISOString() sozinho usa UTC — depois das 21h já daria o dia seguinte.
+const hojeLocal = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0,10); };
 // Gera um id único simples (timestamp + texto aleatório) para novos itens/movimentações
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,7);
 
@@ -866,9 +872,14 @@ auth.onAuthStateChanged(user=>{
     document.getElementById('loginScreen').style.display = 'none';
     document.getElementById('appRoot').style.display = 'block';
     document.getElementById('loggedUserLabel').textContent = user.email;
-    // Só conecta os listeners do Firestore uma vez, no primeiro login da sessão
-    if(!listenersAttached){ attachListeners(); listenersAttached = true; }
+    // Conecta os listeners do Firestore (se já houver, desliga antes para não duplicar)
+    detachListeners();
+    attachListeners();
   } else {
+    // Ao sair: desliga os listeners e limpa os dados da memória, para que
+    // um novo login reconecte do zero e nada fique visível sem sessão
+    detachListeners();
+    inventory = []; movements = [];
     document.getElementById('loginScreen').style.display = 'flex';
     document.getElementById('appRoot').style.display = 'none';
   }
@@ -881,39 +892,20 @@ auth.onAuthStateChanged(user=>{
 // outro dispositivo) atualiza a tela sozinha, sem precisar recarregar.
 // ---------------------------------------------------------------
 function attachListeners(){
-  db.collection('inventory').onSnapshot(snap=>{
+  unsubscribers.push(db.collection('inventory').onSnapshot(snap=>{
     inventory = snap.docs.map(d=>({id:d.id, ...d.data()}));
-    seedIfEmpty();  // só na primeiríssima vez, se o estoque estiver vazio
     render();
-  }, err=>{ console.error(err); toast('Erro ao carregar estoque.'); });
+  }, err=>{ console.error(err); if(auth.currentUser) toast('Erro ao carregar estoque.'); }));
 
-  db.collection('movements').onSnapshot(snap=>{
+  unsubscribers.push(db.collection('movements').onSnapshot(snap=>{
     movements = snap.docs.map(d=>({id:d.id, ...d.data()}));
     render();
-  }, err=>{ console.error(err); toast('Erro ao carregar movimentações.'); });
+  }, err=>{ console.error(err); if(auth.currentUser) toast('Erro ao carregar movimentações.'); }));
 }
-
-// Se o estoque estiver totalmente vazio (banco novo), cria um item de
-// exemplo para você não começar com a tela em branco. Roda uma única vez.
-let seeded = false;
-async function seedIfEmpty(){
-  if(seeded) return;
-  seeded = true;
-  if(inventory.length === 0){
-    const seedItem = {
-      nome: 'Memória 16GB DDR4 ECC RDIMM SK Hynix',
-      marca: 'SK Hynix',
-      modelo: 'DDR4 ECC RDIMM',
-      variacao: '16GB',
-      categoria: 'RAM ECC RDIMM',
-      qtd: 26,
-      custo: 0,
-      preco: 0,
-      min: 4,
-      obs: 'Compatível com Machinist, Qiyida, Huananzhi, Kllisre, Atermiter, JGINYUE, BT-X99. Ajuste o custo e o preço de venda reais.'
-    };
-    await db.collection('inventory').doc(uid()).set(seedItem);
-  }
+// Desliga todos os listeners ativos (chamado no logout e antes de reconectar)
+function detachListeners(){
+  unsubscribers.forEach(u=>u());
+  unsubscribers = [];
 }
 
 // Grava/atualiza um item na coleção "inventory". {merge:true} faz com que
@@ -927,7 +919,7 @@ async function saveItemDoc(id, data){
     const atualizado = await db.collection('inventory').doc(id).get();
     await syncCatalogDoc(id, atualizado.data());
   }
-  catch(e){ console.error(e); toast('Erro ao salvar. Tente novamente.'); }
+  catch(e){ console.error(e); toast('Erro ao salvar. Tente novamente.'); throw e; }
 }
 // Remove um item do estoque (e o espelho dele no catálogo público).
 // Não apaga o histórico de movimentações dele.
@@ -936,7 +928,7 @@ async function deleteItemDoc(id){
     await db.collection('inventory').doc(id).delete();
     await db.collection('catalog').doc(id).delete();
   }
-  catch(e){ console.error(e); toast('Erro ao excluir. Tente novamente.'); }
+  catch(e){ console.error(e); toast('Erro ao excluir. Tente novamente.'); throw e; }
 }
 // Espelha só os dados SEGUROS de um item para a coleção pública "catalog"
 // (lida sem login pela homepage) — nunca inclui custo. "disponivel" vira
@@ -956,17 +948,6 @@ async function syncCatalogDoc(id, item){
   };
   try{ await db.collection('catalog').doc(id).set(dadosPublicos); }
   catch(e){ console.error('Erro ao sincronizar catálogo público', e); }
-}
-// Grava/atualiza uma movimentação (entrada ou saída) na coleção "movements"
-async function saveMovementDoc(id, data){
-  try{ await db.collection('movements').doc(id).set(data, {merge:true}); }
-  catch(e){ console.error(e); toast('Erro ao salvar. Tente novamente.'); }
-}
-// Remove uma movimentação do histórico (não recalcula o estoque sozinho —
-// por isso o confirm() de aviso antes de chamar esta função)
-async function deleteMovementDoc(id){
-  try{ await db.collection('movements').doc(id).delete(); }
-  catch(e){ console.error(e); toast('Erro ao excluir. Tente novamente.'); }
 }
 
 // ---------------------------------------------------------------
@@ -1107,12 +1088,12 @@ function renderDashboard(){
     if(platRanked.length){
       const [nome, dat] = platRanked[0];
       const markupPlat = dat.custo>0 ? (dat.lucro/dat.custo*100) : 0;
-      insights.push(`<b>${nome}</b> é hoje sua plataforma mais lucrativa: ${money(dat.lucro)} de lucro líquido em ${dat.qtd} unidade(s) (markup de ${fmt(markupPlat)}%, já descontando taxas).`);
+      insights.push(`<b>${esc(nome)}</b> é hoje sua plataforma mais lucrativa: ${money(dat.lucro)} de lucro líquido em ${dat.qtd} unidade(s) (markup de ${fmt(markupPlat)}%, já descontando taxas).`);
       if(platRanked.length > 1){
         const pior = platRanked[platRanked.length-1];
         if(pior[1].lucro < dat.lucro*0.5){
           const taxaPct = pior[1].receita>0 ? (pior[1].taxas/pior[1].receita*100) : 0;
-          insights.push(`<b>${pior[0]}</b> está rendendo bem menos (${money(pior[1].lucro)} de lucro líquido${taxaPct>0?`, com taxas consumindo ${fmt(taxaPct)}% da receita`:''}) — vale reavaliar se compensa continuar priorizando esse canal.`);
+          insights.push(`<b>${esc(pior[0])}</b> está rendendo bem menos (${money(pior[1].lucro)} de lucro líquido${taxaPct>0?`, com taxas consumindo ${fmt(taxaPct)}% da receita`:''}) — vale reavaliar se compensa continuar priorizando esse canal.`);
         }
       }
     }
@@ -1122,21 +1103,26 @@ function renderDashboard(){
     m.vendas.forEach(v=>{
       const item = inventory.find(i=>i.id===v.itemId);
       const custoRef = v.custoNaEpoca !== undefined ? v.custoNaEpoca : (item?item.custo:0);
-      const lucro = (v.valorUnit-custoRef)*v.qtd;
+      // Lucro líquido, igual ao das plataformas: receita - taxas - custo
+      const lucro = (v.valorUnit-custoRef)*v.qtd - (v.taxas||0);
       const rec = v.valorUnit*v.qtd;
       const cst = custoRef*v.qtd;
-      if(!byItem[v.itemNome]) byItem[v.itemNome] = {lucro:0, receita:0, custo:0, qtd:0};
-      byItem[v.itemNome].lucro += lucro;
-      byItem[v.itemNome].receita += rec;
-      byItem[v.itemNome].custo += cst;
-      byItem[v.itemNome].qtd += v.qtd;
+      // Agrupa pelo id do item (não pelo nome), para um item renomeado
+      // continuar somando o histórico antigo; exibe o nome mais atual.
+      const key = v.itemId || v.itemNome;
+      if(!byItem[key]) byItem[key] = {nome: item ? item.nome : v.itemNome, lucro:0, receita:0, custo:0, qtd:0};
+      byItem[key].lucro += lucro;
+      byItem[key].receita += rec;
+      byItem[key].custo += cst;
+      byItem[key].qtd += v.qtd;
     });
     const ranked = Object.entries(byItem).sort((a,b)=>b[1].lucro-a[1].lucro);
     if(ranked[0]){
-      const [nome, dat] = ranked[0];
+      const [, dat] = ranked[0];
+      const nome = esc(dat.nome);
       // Markup: lucro como % do custo do item (não do preço de venda)
       const markup = dat.custo>0 ? (dat.lucro/dat.custo*100) : 0;
-      insights.push(`<b>${nome}</b> é o item mais lucrativo até agora: ${money(dat.lucro)} de lucro em ${dat.qtd} unidade(s) (markup de ${fmt(markup)}%).`);
+      insights.push(`<b>${nome}</b> é o item mais lucrativo até agora: ${money(dat.lucro)} de lucro líquido em ${dat.qtd} unidade(s) (markup de ${fmt(markup)}%).`);
     }
     // Limiar equivalente a ~15% de margem sobre venda, convertido para markup sobre custo
     if(m.margemMedia < 18 && m.margemMedia !== 0){
@@ -1144,14 +1130,14 @@ function renderDashboard(){
     }
   }
 
-  const lowStock = inventory.filter(i=>i.qtd <= i.min);
+  const lowStock = inventory.filter(i=>i.min > 0 && i.qtd <= i.min);
   if(lowStock.length){
-    insights.push(`${lowStock.length} item(ns) abaixo do estoque mínimo: ${lowStock.map(i=>i.nome).join(', ')}.`);
+    insights.push(`${lowStock.length} item(ns) abaixo do estoque mínimo: ${lowStock.map(i=>esc(i.nome)).join(', ')}.`);
   }
 
   const paradoAlto = inventory.filter(i=>i.qtd*i.custo > m.totalInvestido*0.4 && i.qtd>0);
   if(paradoAlto.length && m.totalInvestido>0){
-    insights.push(`<b>${paradoAlto[0].nome}</b> concentra boa parte do capital parado em estoque — priorize a venda desse item para girar caixa.`);
+    insights.push(`<b>${esc(paradoAlto[0].nome)}</b> concentra boa parte do capital parado em estoque — priorize a venda desse item para girar caixa.`);
   }
 
   if(insights.length===0) insights.push('Cadastre itens e registre movimentações para começar a ver insights aqui.');
@@ -1166,7 +1152,7 @@ function renderDashboard(){
     wrap.innerHTML = `<table><thead><tr><th>Item</th><th class="right">Qtd atual</th><th class="right">Mínimo</th><th>Status</th></tr></thead><tbody>
       ${lowStock.map(i=>`
         <tr>
-          <td data-label="Item">${i.nome}</td>
+          <td data-label="Item">${esc(i.nome)}</td>
           <td data-label="Qtd atual" class="right num">${i.qtd}</td>
           <td data-label="Mínimo" class="right num">${i.min}</td>
           <td data-label="Status"><span class="pill low">baixo</span></td>
@@ -1242,7 +1228,7 @@ function renderGiroEstoque(){
     paradoWrap.innerHTML = `<table><thead><tr><th>Item</th><th class="right">Dias sem vender</th><th class="right">Qtd</th><th class="right">Capital parado</th></tr></thead><tbody>
       ${parados.slice(0,10).map(i=>`
         <tr>
-          <td data-label="Item">${i.nome}</td>
+          <td data-label="Item">${esc(i.nome)}</td>
           <td data-label="Dias sem vender" class="right num">${i.diasParado}</td>
           <td data-label="Qtd" class="right num">${i.qtd}</td>
           <td data-label="Capital parado" class="right num">${money(i.capitalParado)}</td>
@@ -1257,7 +1243,7 @@ function renderGiroEstoque(){
     repoWrap.innerHTML = `<table><thead><tr><th>Item</th><th class="right">Vendidos (30d)</th><th class="right">Qtd atual</th><th class="right">Cobertura estimada</th></tr></thead><tbody>
       ${repor.slice(0,10).map(i=>`
         <tr>
-          <td data-label="Item">${i.nome}</td>
+          <td data-label="Item">${esc(i.nome)}</td>
           <td data-label="Vendidos (30d)" class="right num">${i.vendidasNaJanela}</td>
           <td data-label="Qtd atual" class="right num">${i.qtd}</td>
           <td data-label="Cobertura estimada" class="right num">${i.diasDeCobertura.toFixed(0)} dia(s)</td>
@@ -1285,13 +1271,13 @@ function renderInventory(){
     // Markup: lucro potencial como % do CUSTO do item (não do preço de venda).
     // Ex: custo 393,75 / preço 800 → markup = (800-393,75)/393,75 = 103,17%
     const margem = i.custo>0 ? ((i.preco-i.custo)/i.custo*100) : 0;
-    const low = i.qtd<=i.min;
+    const low = i.min>0 && i.qtd<=i.min;
     const tags = (i.atributos && i.atributos.length)
-      ? `<div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:4px;">${i.atributos.map(a=>`<span class="pill" style="font-size:9.5px;">${a.chave}: ${a.valor}</span>`).join('')}</div>`
+      ? `<div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:4px;">${i.atributos.map(a=>`<span class="pill" style="font-size:9.5px;">${esc(a.chave)}: ${esc(a.valor)}</span>`).join('')}</div>`
       : '';
     return `<tr>
-      <td data-label="Item">${i.nome}${low?' <span class=\"pill low\">baixo</span>':''}${tags}</td>
-      <td data-label="Categoria">${i.categoria}</td>
+      <td data-label="Item">${esc(i.nome)}${low?' <span class=\"pill low\">baixo</span>':''}${tags}</td>
+      <td data-label="Categoria">${esc(i.categoria)}</td>
       <td data-label="Qtd" class="right num">${i.qtd}</td>
       <td data-label="Custo un." class="right num">${money(i.custo)}</td>
       <td data-label="Preço venda" class="right num">${money(i.preco)}</td>
@@ -1332,22 +1318,22 @@ function renderMovements(){
       ? (m.fornecedor && m.fornecedor.nome ? m.fornecedor.nome : '—')
       : (m.plataforma || '—');
     const contaInfo = !isEntrada && m.contaRecebimento
-      ? `<div style="font-size:10px;color:var(--text-dim);margin-top:2px;">Conta: ${m.contaRecebimento}</div>` : '';
+      ? `<div style="font-size:10px;color:var(--text-dim);margin-top:2px;">Conta: ${esc(m.contaRecebimento)}</div>` : '';
     const clienteInfo = !isEntrada && m.cliente
-      ? `${m.cliente.nome}${m.cliente.telefone ? ' · '+m.cliente.telefone : ''}`
+      ? esc(`${m.cliente.nome}${m.cliente.telefone ? ' · '+m.cliente.telefone : ''}`)
       : '—';
     const extraInfo = isEntrada && custoAdicionalTotal>0
       ? `<div style="font-size:10px;color:var(--text-dim);margin-top:2px;">+ ${money(custoAdicionalTotal)} em custos adicionais</div>` : '';
     return `
     <tr>
       <td data-label="Data">${new Date(m.data+'T00:00:00').toLocaleDateString('pt-BR')}</td>
-      <td data-label="Item">${m.itemNome}</td>
+      <td data-label="Item">${esc(m.itemNome)}</td>
       <td data-label="Tipo"><span class="pill ${m.tipo==='saida'?'ok':''}">${isEntrada?'entrada':'venda'}</span></td>
       <td data-label="Qtd" class="right num">${m.qtd}</td>
       <td data-label="Valor/custo un." class="right num">${money(valorUnitDisplay)}${extraInfo}</td>
       <td data-label="Taxas" class="right num">${isEntrada ? '—' : money(taxas)}</td>
       <td data-label="Total líquido" class="right num">${money(totalLiquido)}</td>
-      <td data-label="Plataforma / Fornecedor">${origemDestino}${contaInfo}</td>
+      <td data-label="Plataforma / Fornecedor">${esc(origemDestino)}${contaInfo}</td>
       <td data-label="Cliente">${clienteInfo}</td>
       <td data-label="" class="row-actions right"><button onclick="deleteMovement('${m.id}')">excluir</button></td>
     </tr>`;
@@ -1372,7 +1358,7 @@ function render(){
 function refreshModeloDatalist(){
   const modelos = [...new Set(inventory.map(i=>i.modelo).filter(Boolean))].sort();
   document.getElementById('modelo-list').innerHTML =
-    modelos.map(m=>`<option value="${String(m).replace(/"/g,'&quot;')}">`).join('');
+    modelos.map(m=>`<option value="${esc(m)}">`).join('');
 }
 
 // ---------------------------------------------------------------
@@ -1444,8 +1430,8 @@ function addAtributoRow(chave, valor){
   row.className = 'atributo-row';
   row.style = 'display:flex;gap:8px;';
   row.innerHTML = `
-    <input type="text" class="atributo-chave" placeholder="Ex: Cor" value="${chave.replace(/"/g,'&quot;')}" style="flex:1;background:var(--panel-2);border:1px solid var(--line);border-radius:6px;color:var(--text);padding:7px 8px;font-family:'IBM Plex Mono',monospace;font-size:12px;">
-    <input type="text" class="atributo-valor" placeholder="Ex: Preto" value="${valor.replace(/"/g,'&quot;')}" style="flex:1;background:var(--panel-2);border:1px solid var(--line);border-radius:6px;color:var(--text);padding:7px 8px;font-family:'IBM Plex Mono',monospace;font-size:12px;">
+    <input type="text" class="atributo-chave" placeholder="Ex: Cor" value="${esc(chave)}" style="flex:1;background:var(--panel-2);border:1px solid var(--line);border-radius:6px;color:var(--text);padding:7px 8px;font-family:'IBM Plex Mono',monospace;font-size:12px;">
+    <input type="text" class="atributo-valor" placeholder="Ex: Preto" value="${esc(valor)}" style="flex:1;background:var(--panel-2);border:1px solid var(--line);border-radius:6px;color:var(--text);padding:7px 8px;font-family:'IBM Plex Mono',monospace;font-size:12px;">
     <button type="button" onclick="this.parentElement.remove()" style="background:none;border:1px solid var(--line);color:var(--text-dim);border-radius:6px;padding:0 12px;cursor:pointer;font-size:14px;">×</button>
   `;
   list.appendChild(row);
@@ -1521,7 +1507,7 @@ async function saveItem(){
     obs: document.getElementById('f-obs').value.trim()
   };
   const id = editingItemId || uid();
-  await saveItemDoc(id, data);
+  try{ await saveItemDoc(id, data); } catch(e){ return; } // erro já avisado
   closeItemModal();
   toast('Item salvo.');
 }
@@ -1530,7 +1516,7 @@ async function saveItem(){
 // movimentações desse item continua existindo — só o cadastro some.
 async function deleteItem(id){
   if(!confirm('Excluir este item do estoque? O histórico de movimentações relacionado será mantido.')) return;
-  await deleteItemDoc(id);
+  try{ await deleteItemDoc(id); } catch(e){ return; }
   toast('Item excluído.');
 }
 
@@ -1543,7 +1529,7 @@ async function deleteItem(id){
 // não aparece — só dá para vender o que já existe no estoque.
 function fillItemSelect(){
   const sel = document.getElementById('m-item');
-  const options = inventory.map(i=>`<option value="${i.id}">${i.nome} (estoque: ${i.qtd})</option>`).join('');
+  const options = inventory.map(i=>`<option value="${esc(i.id)}">${esc(i.nome)} (estoque: ${i.qtd})</option>`).join('');
   if(moveType === 'entrada'){
     sel.innerHTML = `<option value="__new__">+ Cadastrar novo item</option>` + options;
   } else {
@@ -1575,7 +1561,7 @@ function addCustoRow(descricao, valor){
   row.className = 'custo-row';
   row.style = 'display:flex;gap:8px;';
   row.innerHTML = `
-    <input type="text" class="custo-descricao" placeholder="Ex: Frete" value="${String(descricao).replace(/"/g,'&quot;')}" style="flex:2;background:var(--panel-2);border:1px solid var(--line);border-radius:6px;color:var(--text);padding:7px 8px;font-family:'IBM Plex Mono',monospace;font-size:12px;" oninput="updateCustoEfetivoPreview()">
+    <input type="text" class="custo-descricao" placeholder="Ex: Frete" value="${esc(descricao)}" style="flex:2;background:var(--panel-2);border:1px solid var(--line);border-radius:6px;color:var(--text);padding:7px 8px;font-family:'IBM Plex Mono',monospace;font-size:12px;" oninput="updateCustoEfetivoPreview()">
     <input type="number" min="0" step="0.01" class="custo-valor" placeholder="0,00" value="${valor}" style="flex:1;background:var(--panel-2);border:1px solid var(--line);border-radius:6px;color:var(--text);padding:7px 8px;font-family:'IBM Plex Mono',monospace;font-size:12px;" oninput="updateCustoEfetivoPreview()">
     <button type="button" onclick="this.parentElement.remove();updateCustoEfetivoPreview()" style="background:none;border:1px solid var(--line);color:var(--text-dim);border-radius:6px;padding:0 12px;cursor:pointer;font-size:14px;">×</button>
   `;
@@ -1655,7 +1641,7 @@ function openMovementModal(type){
   document.getElementById('m-cliente-telefone').value = '';
   setFieldValue('m-conta', '');
   clearCustoRows();
-  document.getElementById('m-data').value = new Date().toISOString().slice(0,10);
+  document.getElementById('m-data').value = hojeLocal();
   document.getElementById('moveModalBackdrop').classList.add('active');
   document.getElementById('m-qtd').oninput = updateCustoEfetivoPreview;
   document.getElementById('m-preco').oninput = updateCustoEfetivoPreview;
@@ -1688,7 +1674,7 @@ async function saveMovement(){
   const itemId = document.getElementById('m-item').value;
   const qtd = Number(document.getElementById('m-qtd').value);
   const valorUnit = Number(document.getElementById('m-preco').value); // custo (entrada) ou valor de venda (saída)
-  const dataMov = document.getElementById('m-data').value || new Date().toISOString().slice(0,10);
+  const dataMov = document.getElementById('m-data').value || hojeLocal();
   const obs = document.getElementById('m-obs').value.trim();
   // Custos adicionais e fornecedor só existem no modo entrada
   const custosAdicionais = moveType==='entrada' ? collectCustos() : [];
@@ -1757,56 +1743,12 @@ async function saveMovement(){
     ? (qtd>0 ? (valorUnit*qtd + somaCustosAdicionais) / qtd : valorUnit)
     : null;
 
-  // custoNaEpoca é preenchido de verdade no Passo 4, com o valor lido do
-  // servidor no momento da transação (mais confiável que o dado da tela)
-  let custoNaEpoca = item.custo;
-
-  // --- Passo 4: atualizar o estoque do item ---
-  if(isNewItem){
-    // Documento novo — não existe ainda, então não há risco de conflito
-    // com outra gravação simultânea. Grava direto.
-    const novoQtd = qtd;
-    const novoCusto = custoEfetivoUnitario;
-    const { id, ...itemData } = item;
-    await saveItemDoc(id, {...itemData, qtd: novoQtd, custo: novoCusto});
-    custoNaEpoca = 0;
-  } else {
-    const ref = db.collection('inventory').doc(item.id);
-    try{
-      await db.runTransaction(async (tx) => {
-        const snap = await tx.get(ref);
-        const atual = snap.exists ? snap.data() : {qtd:0, custo:0};
-        const qtdAtual = Number(atual.qtd) || 0;
-        const custoAtual = Number(atual.custo) || 0;
-        custoNaEpoca = custoAtual;
-
-        let novoQtd, novoCusto;
-        if(moveType === 'entrada'){
-          // Custo médio ponderado: mistura o que já tinha em estoque
-          // (lido agora, direto do servidor) com esta nova compra
-          const novoTotal = qtdAtual + qtd;
-          novoCusto = novoTotal>0 ? ((qtdAtual*custoAtual) + (qtd*custoEfetivoUnitario)) / novoTotal : custoEfetivoUnitario;
-          novoQtd = novoTotal;
-        } else {
-          // Venda: só abate a quantidade — o custo médio não muda
-          novoQtd = Math.max(0, qtdAtual - qtd);
-          novoCusto = custoAtual;
-        }
-        tx.set(ref, {qtd: novoQtd, custo: novoCusto}, {merge:true});
-      });
-      // Sincroniza o catálogo público com o resultado final já confirmado
-      const finalSnap = await ref.get();
-      await syncCatalogDoc(item.id, {...item, ...finalSnap.data()});
-    } catch(e){
-      console.error('Erro na transação de estoque', e);
-      toast('Erro ao atualizar o estoque. Tente novamente.');
-      return;
-    }
-  }
-
-  // --- Passo 5: gravar a movimentação no histórico ---
-  const mvId = uid();
-  const mv = {
+  // --- Passos 4 e 5: atualizar o estoque E gravar o histórico juntos ---
+  // As duas gravações acontecem numa única operação atômica do Firestore:
+  // ou as duas entram, ou nenhuma entra. Assim nunca acontece de o estoque
+  // baixar sem a venda aparecer no histórico (ou o contrário).
+  const mvRef = db.collection('movements').doc(uid());
+  const montarMov = (custoNaEpoca) => ({
     itemId: item.id,
     itemNome: item.nome,
     tipo: moveType,
@@ -1822,21 +1764,101 @@ async function saveMovement(){
     data: dataMov,
     obs,
     custoNaEpoca   // "congela" o custo médio do item no momento da venda, para a margem histórica não mudar depois
-  };
-  await saveMovementDoc(mvId, mv);
+  });
+  const ref = db.collection('inventory').doc(item.id);
+
+  try{
+    if(isNewItem){
+      // Documento novo — não existe ainda, então não há risco de conflito
+      // com outra gravação simultânea. Item + movimentação num lote só.
+      const { id, ...itemData } = item;
+      const batch = db.batch();
+      batch.set(ref, {...itemData, qtd, custo: custoEfetivoUnitario});
+      batch.set(mvRef, montarMov(0));
+      await batch.commit();
+    } else {
+      await db.runTransaction(async (tx) => {
+        const snap = await tx.get(ref);
+        const atual = snap.exists ? snap.data() : {qtd:0, custo:0};
+        const qtdAtual = Number(atual.qtd) || 0;
+        const custoAtual = Number(atual.custo) || 0;
+
+        let novoQtd, novoCusto;
+        if(moveType === 'entrada'){
+          // Custo médio ponderado: mistura o que já tinha em estoque
+          // (lido agora, direto do servidor) com esta nova compra
+          const novoTotal = qtdAtual + qtd;
+          novoCusto = novoTotal>0 ? ((qtdAtual*custoAtual) + (qtd*custoEfetivoUnitario)) / novoTotal : custoEfetivoUnitario;
+          novoQtd = novoTotal;
+        } else {
+          // Venda: só abate a quantidade — o custo médio não muda
+          novoQtd = Math.max(0, qtdAtual - qtd);
+          novoCusto = custoAtual;
+        }
+        tx.set(ref, {qtd: novoQtd, custo: novoCusto}, {merge:true});
+        tx.set(mvRef, montarMov(custoAtual));
+      });
+    }
+  } catch(e){
+    console.error('Erro ao registrar movimentação', e);
+    toast('Erro ao registrar. Nada foi gravado — tente novamente.');
+    return;
+  }
+
+  // Sincroniza o catálogo público com o resultado final já confirmado
+  // (se falhar, o estoque e o histórico já estão corretos; só o catálogo atrasa)
+  const finalSnap = await ref.get().catch(()=>null);
+  if(finalSnap && finalSnap.exists) await syncCatalogDoc(item.id, finalSnap.data());
 
   closeMovementModal();
   toast(moveType==='entrada' ? 'Entrada registrada.' : 'Venda registrada.');
 }
 
-// Exclui uma movimentação do histórico. Importante: isso NÃO desfaz o
-// efeito dela no estoque automaticamente (não soma/subtrai a quantidade
-// de volta) — por isso o aviso no confirm(), pedindo para ajustar o
-// item manualmente na aba Estoque se for o caso.
+// Exclui uma movimentação do histórico E desfaz o efeito dela no estoque,
+// numa única transação:
+//   - venda excluída   → a quantidade volta para o estoque
+//   - entrada excluída → a quantidade sai do estoque e o custo médio é
+//     recalculado como se essa compra não tivesse acontecido
+// Se o item já foi excluído do estoque, só apaga a movimentação.
 async function deleteMovement(id){
-  if(!confirm('Excluir esta movimentação? O estoque não será recalculado automaticamente — ajuste o item manualmente se necessário.')) return;
-  await deleteMovementDoc(id);
-  toast('Movimentação excluída.');
+  const mv = movements.find(m=>m.id===id);
+  if(!mv) return;
+  const acao = mv.tipo==='saida'
+    ? `as ${mv.qtd} unidade(s) voltam para o estoque`
+    : `as ${mv.qtd} unidade(s) saem do estoque e o custo médio é recalculado`;
+  if(!confirm(`Excluir esta movimentação? Ao excluir, ${acao}.`)) return;
+
+  const mvRef = db.collection('movements').doc(id);
+  const ref = mv.itemId ? db.collection('inventory').doc(mv.itemId) : null;
+  try{
+    await db.runTransaction(async (tx) => {
+      const snap = ref ? await tx.get(ref) : null;
+      if(snap && snap.exists){
+        const qtdAtual = Number(snap.data().qtd) || 0;
+        const custoAtual = Number(snap.data().custo) || 0;
+        const q = Number(mv.qtd) || 0;
+        let novoQtd, novoCusto = custoAtual;
+        if(mv.tipo === 'saida'){
+          novoQtd = qtdAtual + q;
+        } else {
+          const custoCompra = mv.custoEfetivoUnitario != null ? Number(mv.custoEfetivoUnitario) : Number(mv.valorUnit) || 0;
+          novoQtd = Math.max(0, qtdAtual - q);
+          if(novoQtd > 0) novoCusto = Math.max(0, (qtdAtual*custoAtual - q*custoCompra) / novoQtd);
+        }
+        tx.set(ref, {qtd: novoQtd, custo: novoCusto}, {merge:true});
+      }
+      tx.delete(mvRef);
+    });
+  } catch(e){
+    console.error('Erro ao excluir movimentação', e);
+    toast('Erro ao excluir. Nada foi alterado — tente novamente.');
+    return;
+  }
+  if(ref){
+    const finalSnap = await ref.get().catch(()=>null);
+    if(finalSnap && finalSnap.exists) await syncCatalogDoc(mv.itemId, finalSnap.data());
+  }
+  toast('Movimentação excluída e estoque ajustado.');
 }
 
 // ---------------------------------------------------------------

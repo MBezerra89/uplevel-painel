@@ -225,6 +225,7 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--panel-2)}
 .modal .x{margin-left:auto;background:none;border:none;color:var(--text-dim);font-size:24px;line-height:1;padding:0 4px}
 .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
 .actions .btn{flex:1 1 auto}
+a.btn{text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
 .lines .ln{border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:8px;position:relative}
 .lines .rm{position:absolute;top:6px;right:8px;background:none;border:none;color:var(--text-dim);font-size:20px}
 .sum{background:var(--panel-2);border-radius:10px;padding:10px 12px;font-size:14px;margin-top:6px}
@@ -726,6 +727,7 @@ function desenharLinha(k, st){
           <option value="__novo__" ${st.catId==='__novo__'?'selected':''}>+ Outro tipo…</option></select>
         ${st.catId==='__novo__'?`<input class="lTipoNovo" style="margin-top:6px" placeholder="Ex.: Processador" value="${esc(st.tipoNovoNome)}" oninput="resumoCompra()">`:''}
       </div>
+      ${t && !t.template && templateDe(t.nome) && JSON.stringify(t.campos)!==JSON.stringify(templateDe(t.nome).campos) ? `<div class="hint" style="flex:1 1 100%;color:var(--gold);margin-bottom:10px">Esta categoria usa campos antigos. Para separar no padrão novo: Catálogo → Categorias → editar → "Aplicar campos padrão".</div>` : ''}
       ${produtos.length?`<input class="lBusca" list="dlProdutos" placeholder="Atalho: buscar produto já cadastrado…" onchange="usarProdutoNaLinha('${k}',this.value)">`:''}
     </div>
     <div class="grid">
@@ -879,8 +881,8 @@ function abrirPeca(id){
   switch(p.status){
     case 'comprada': acoes = B('', `mudarStatus('${id}','teste')`, 'Iniciar teste') + B('', `abrirTeste(['${id}'])`, 'Registrar resultado'); break;
     case 'teste':    acoes = B('primary', `abrirTeste(['${id}'])`, 'Registrar resultado do teste'); break;
-    case 'aprovada': acoes = B('primary', `abrirAnuncio([pecaPorId('${id}')])`, 'Anunciar') + B('sell', `abrirVenda([pecaPorId('${id}')])`, 'Vender'); break;
-    case 'anunciada':acoes = B('', `abrirAnuncio([pecaPorId('${id}')])`, 'Editar anúncio') + B('sell', `abrirVenda([pecaPorId('${id}')])`, 'Vender'); break;
+    case 'aprovada': acoes = B('primary', `abrirAnuncio([pecaPorId('${id}')])`, 'Anunciar') + B('sell', `abrirVenda([pecaPorId('${id}')])`, 'Vender') + B('', `abrirTextoAnuncio('${id}')`, 'Gerar texto do anúncio'); break;
+    case 'anunciada':acoes = B('', `abrirAnuncio([pecaPorId('${id}')])`, 'Editar anúncio') + B('sell', `abrirVenda([pecaPorId('${id}')])`, 'Vender') + B('', `abrirTextoAnuncio('${id}')`, 'Gerar texto do anúncio'); break;
     case 'reprovada':acoes = B('', `abrirDestino('${id}','devolvida')`, 'Devolver') + B('sell', `abrirVenda([pecaPorId('${id}')])`, 'Vender p/ peças') + B('danger', `abrirDestino('${id}','descartada')`, 'Descartar'); break;
     case 'devolvida': case 'descartada': acoes = B('', `desfazerDestino('${id}')`, 'Desfazer (voltar para reprovada)'); break;
     case 'vendida':  acoes = venda ? B('', `fecharModal();abrirVendaDetalhe('${venda.id}')`, 'Ver venda') : ''; break;
@@ -966,6 +968,111 @@ async function salvarAnuncio(ids){
       b.update(db.collection('pecas').doc(p.id), upd);
     });
     await b.commit(); fecharModal(); limparSelecao(); toast('Anúncio salvo.');
+  }catch(e){ console.error(e); toast('Erro ao salvar.'); }
+}
+
+// =====================================================================
+// TEXTO DO ANÚNCIO — título + descrição montados só com os dados cadastrados
+// (sem IA: nada inventado). Um prompt pronto leva os dados para uma IA
+// gratuita quando se quiser um texto mais elaborado.
+// =====================================================================
+const RODAPE_PADRAO = `ESTADO
+Produto usado, testado e aprovado antes do envio.
+
+GARANTIA
+90 dias contra defeitos de funcionamento.
+
+ENVIO
+Enviado em embalagem antiestática e protegida.`;
+
+function specsAnuncio(p){
+  const prod = produtoPorId(p.produtoId) || {};
+  const a = Object.fromEntries(Object.entries(prod.atrs||{}).map(([k,v])=>[k, normalizar(k, v, prod.categoriaId)]));
+  const cat = prod.categoria || tipoPorId(prod.categoriaId)?.nome || '';
+  return {prod, a, cat, ram: /mem[oó]ria|ram/i.test(cat), pn: p.codFabricante || ''};
+}
+function tituloAnuncio(p){
+  const {prod, a, cat, ram} = specsAnuncio(p);
+  let partes;
+  if(ram){
+    const uso = /servidor/i.test(a['Aplicação']||'') ? 'Servidor' : /notebook/i.test(a['Aplicação']||'') ? 'Notebook' : /desktop/i.test(a['Aplicação']||'') ? 'Desktop' : '';
+    // em ordem de importância: o que sobra além de 60 caracteres sai do fim
+    partes = ['Memória', a.Marca, a.Capacidade, a.Tecnologia, a.Tipo, a['Frequência'], a['Módulo'], a.ECC==='ECC'?'ECC':'', a.Rank, uso];
+  } else {
+    partes = [cat, ...Object.values(a)];
+  }
+  partes = partes.filter(Boolean);
+  let t = '';
+  for(const x of partes){ const n = t ? t+' '+x : x; if(n.length<=60) t = n; }
+  return t || (prod.nome||'').slice(0,60);
+}
+function descricaoAnuncio(p, rodape){
+  const {prod, a, cat, ram, pn} = specsAnuncio(p);
+  const L = [];
+  L.push(tituloAnuncio(p).replace(/^Memória /,'Memória RAM ')+' — usada e testada');
+  L.push('');
+  L.push('ESPECIFICAÇÕES');
+  Object.entries(a).filter(([,v])=>v).forEach(([k,v])=>L.push(`• ${k}: ${v}`));
+  if(pn) L.push(`• Part number: ${pn}`);
+  if(ram){
+    const dicas = [], mod = a['Módulo']||'', tec = a.Tecnologia||'';
+    if(/^LRDIMM$/i.test(mod)) dicas.push('Memória LRDIMM (Load Reduced): para servidores com suporte a LRDIMM. Não funciona em PCs comuns nem misturada com RDIMM.');
+    else if(/^RDIMM$/i.test(mod)) dicas.push('Memória registrada (RDIMM): para servidores e workstations com suporte a RDIMM. Não funciona em PCs/desktops comuns.');
+    else if(/^SODIMM$/i.test(mod)) dicas.push('Formato SODIMM: para notebooks, mini PCs e equipamentos compactos.');
+    else if(/^UDIMM$/i.test(mod)) dicas.push(a.ECC==='ECC' ? 'UDIMM com ECC: para workstations e servidores que aceitam UDIMM ECC.' : 'UDIMM: formato de desktop.');
+    if(tec) dicas.push(`Compatível apenas com placas ${tec} (os padrões DDR não são intercambiáveis).`);
+    if(pn) dicas.push(`Confira o part number ${pn} na lista de compatibilidade do fabricante do seu equipamento.`);
+    if(dicas.length){ L.push(''); L.push('COMPATIBILIDADE'); dicas.forEach(d=>L.push('• '+d)); }
+  }
+  L.push(''); L.push(rodape.trim());
+  return L.join('\n');
+}
+function promptIA(p){
+  const {a, cat, pn} = specsAnuncio(p);
+  const dados = [`Categoria: ${cat}`, ...Object.entries(a).filter(([,v])=>v).map(([k,v])=>`${k}: ${v}`), pn?`Part number: ${pn}`:''].filter(Boolean).join('\n');
+  return `Escreva um anúncio para o Mercado Livre de um produto USADO, testado e aprovado, com estes dados:
+
+${dados}
+
+Quero:
+1. Um título de até 60 caracteres, com as palavras que o comprador pesquisa.
+2. Uma descrição em texto simples (sem markdown, sem emojis) com: especificações, para que serve, exemplos de equipamentos compatíveis e cuidados de compatibilidade.
+3. Use só informações que você tem certeza sobre esse part number. Se não tiver certeza de algo (como modelos compatíveis), escreva "confirme a compatibilidade com seu equipamento" em vez de inventar.`;
+}
+function abrirTextoAnuncio(id){
+  const p = pecaPorId(id); if(!p) return;
+  const rodape = configApp.anuncioRodape || RODAPE_PADRAO;
+  const titulo = tituloAnuncio(p);
+  abrirModal(`${cab('Texto do anúncio')}
+    <div class="field"><label>Título <span class="muted" id="taN">(${titulo.length}/60)</span></label>
+      <div style="display:flex;gap:8px"><input id="taTit" value="${esc(titulo)}" maxlength="60" oninput="$('taN').textContent='('+this.value.length+'/60)'"><button class="btn sm" onclick="copiarCampo('taTit')">Copiar</button></div></div>
+    <div class="field"><label>Descrição</label>
+      <textarea id="taDesc" style="min-height:300px;font-size:14px;line-height:1.45">${esc(descricaoAnuncio(p, rodape))}</textarea>
+      <div class="actions" style="margin-top:6px"><button class="btn sm primary" onclick="copiarCampo('taDesc')">Copiar descrição</button></div></div>
+    <details style="margin-top:6px"><summary class="muted" style="cursor:pointer;font-size:13px">Editar o texto fixo (estado, garantia, envio)</summary>
+      <textarea id="taRod" style="min-height:150px;font-size:14px;margin-top:8px">${esc(rodape)}</textarea>
+      <div class="actions" style="margin-top:6px"><button class="btn sm" onclick="salvarRodape('${id}')">Salvar como padrão</button></div>
+    </details>
+    <details style="margin-top:10px"><summary class="muted" style="cursor:pointer;font-size:13px">Quer um texto mais elaborado? Use uma IA gratuita</summary>
+      <div class="hint" style="margin:8px 0">Copie o pedido abaixo e cole no ChatGPT ou no Gemini. <b>Revise o resultado</b>: IA às vezes inventa modelos compatíveis.</div>
+      <textarea id="taIA" readonly style="min-height:150px;font-size:13px">${esc(promptIA(p))}</textarea>
+      <div class="actions" style="margin-top:6px">
+        <button class="btn sm" onclick="copiarCampo('taIA')">Copiar pedido</button>
+        <a class="btn sm" target="_blank" rel="noopener" href="https://chatgpt.com/?q=${encodeURIComponent(promptIA(p))}">Abrir no ChatGPT</a>
+        <a class="btn sm" target="_blank" rel="noopener" href="https://gemini.google.com/app">Abrir o Gemini</a></div>
+    </details>`, true);
+}
+async function copiarCampo(elId){
+  const el = $(elId); if(!el) return;
+  try{ await navigator.clipboard.writeText(el.value); }
+  catch(e){ el.select(); document.execCommand?.('copy'); }
+  toast('Copiado.');
+}
+async function salvarRodape(id){
+  const t = $('taRod').value.trim(); if(!t) return toast('O texto fixo está vazio.');
+  try{
+    await db.collection('config').doc('app').set({anuncioRodape:t}, {merge:true});
+    configApp.anuncioRodape = t; abrirTextoAnuncio(id); toast('Texto fixo salvo para os próximos anúncios.');
   }catch(e){ console.error(e); toast('Erro ao salvar.'); }
 }
 
@@ -1336,11 +1443,11 @@ const CAMPOS_PADRAO = ['Marca','Modelo'];
 // criada no primeiro cadastro. "opcoes" são sugestões iniciais — os valores
 // que você usar (via "Outro…") se somam a elas.
 const TIPOS_PADRAO = [
-  {nome:'Memória RAM', campos:['Marca','Tipo','Aplicação','Capacidade','Frequência','Rank'], obrigatorios:['Tipo','Capacidade'],
-   opcoes:{Tipo:['DDR3 UDIMM','DDR3 RDIMM ECC','DDR4 UDIMM','DDR4 SODIMM','DDR4 RDIMM ECC','DDR4 LRDIMM ECC','DDR5 UDIMM','DDR5 SODIMM','DDR5 RDIMM ECC'],
+  {nome:'Memória RAM', campos:['Marca','Tecnologia','Módulo','ECC','Aplicação','Capacidade','Frequência','Rank'], obrigatorios:['Tecnologia','Capacidade'],
+   opcoes:{Tecnologia:['DDR3','DDR4','DDR5'], 'Módulo':['UDIMM','RDIMM','LRDIMM','SODIMM'], ECC:['ECC','Sem ECC'],
            'Aplicação':['Servidores','Desktop','Notebook'], Rank:['1Rx4','1Rx8','1Rx16','2Rx4','2Rx8','4Rx4','8Rx4']},
    // nomes antigos de campos que equivalem aos novos (usado ao aplicar o padrão numa categoria existente)
-   aliases:{Tipo:['Modelo','Tecnologia'], 'Aplicação':['Uso','Aplicacao']}},
+   aliases:{'Aplicação':['Uso','Aplicacao']}},
   {nome:'Armazenamento', campos:['Marca','Interface','Capacidade','Formato'], obrigatorios:['Interface','Capacidade'],
    opcoes:{Interface:['SSD SATA','SSD NVMe','HDD SATA','HDD SAS'], Formato:['2.5"','3.5"','M.2']}},
 ];
@@ -1357,8 +1464,16 @@ const tipoPorId = id => id ? tiposDisponiveis().find(t=>t.id===id) : null;
 function normalizar(campo, v, catId){
   v = String(v||'').trim().replace(/\s+/g,' '); if(!v) return '';
   const m = v.match(/^(\d+(?:[.,]\d+)?)\s*(gb|tb|mb)$/i); if(m) v = m[1]+m[2].toUpperCase();
+  if(/^capacidade/i.test(campo) && /^\d+(?:[.,]\d+)?$/.test(v)){
+    // número sozinho: memória é sempre GB; em disco, até 16 é TB (não existe SSD de 2GB)
+    const disco = /armazen|ssd|hd|disco/i.test(tipoPorId(catId)?.nome||'');
+    v += disco && parseFloat(v.replace(',','.'))<=16 ? 'TB' : 'GB';
+  }
   if(/^frequ/i.test(campo)){ const f = v.match(/^(\d+)\s*(mhz|mt\/s)?$/i); if(f) v = f[1]+'MHz'; }
   if(/^aplica/i.test(campo) && /^servidor(es)?$/i.test(v)) v = 'Servidores';
+  if(/^tecnolog/i.test(campo)){ const t = v.match(/^ddr\s?(\d)$/i); if(t) v = 'DDR'+t[1]; }
+  if(/^m[oó]dulo/i.test(campo) && /^(lr|r|u|so-?)\s?dimm$/i.test(v)) v = v.toUpperCase().replace(/[-\s]/g,'');
+  if(campo==='ECC'){ if(/^(sim|ecc|yes|com ecc)$/i.test(v)) v = 'ECC'; else if(/^(n[aã]o|no|sem ecc|non[-\s]?ecc)$/i.test(v)) v = 'Sem ECC'; }
   if(/^rank/i.test(campo)){ const r = v.match(/^(\d+)\s*r\s*x\s*(\d+)$/i); if(r) v = r[1]+'Rx'+r[2]; }
   return valoresCampo(campo, catId).find(o=>o.toLowerCase()===v.toLowerCase()) || v;
 }
@@ -1379,8 +1494,9 @@ function campoSelect(id, campo, valor, catId=null, cb='pfNome()', obrig=false){
   if(valor){ const ex = ops.find(o=>o.toLowerCase()===String(valor).toLowerCase()); if(ex) valor = ex; }
   const outro = !ops.length || (valor && !ops.includes(valor));
   // largura pelo maior texto possível do campo (em linha, na tela da compra)
-  const larg = Math.round(Math.min(230, Math.max(92, 46 + 8.4*Math.max(campo.length+2, String(valor||'').length, ...ops.map(o=>o.length)))));
-  return `<div class="field" style="flex:1 1 ${larg}px"><label>${esc(campo)}${obrig?' *':''}</label>
+  const tam = t => [...String(t)].reduce((n,ch)=>n + (ch>='A'&&ch<='Z' ? 1.15 : 1), 0);   // maiúsculas são mais largas
+  const larg = Math.round(Math.min(230, Math.max(84, 50 + 8.6*Math.max(tam(valor||''), ...ops.map(tam)), 20 + 6.6*(campo.length+2))));
+  return `<div class="field" style="flex:1 0 ${larg}px"><label>${esc(campo)}${obrig?' *':''}</label>
     ${ops.length ? `<select id="${id}" onchange="campoMudou('${id}');${cb}">
       <option value="">—</option>${ops.map(o=>`<option ${o===valor?'selected':''} value="${esc(o)}">${esc(o)}</option>`).join('')}
       <option value="__outro__" ${outro?'selected':''}>Outro…</option></select>` : ''}
@@ -1545,13 +1661,24 @@ function abrirCategoria(id){
 // campo (ex.: um campo antigo "Tipo" pode estar guardando "servidor").
 const PADROES_VALOR = {
   'Capacidade': /^\d+([.,]\d+)?\s*(gb|tb|mb)$/i,
-  'Tipo':       /ddr\d|dimm|ecc/i,
+  'Tecnologia': /^ddr\s?\d$/i,
+  'Módulo':     /^(lr|r|u|so-?)\s?dimm$/i,
+  'ECC':        /^(ecc|sem ecc|non-?ecc)$/i,
   'Aplicação':  /^(servidor|servidores|desktop|notebook)$/i,
   'Frequência': /^\d{3,4}\s*(mhz|mt\/s)?$/i,
   'Rank':       /^\d\s*r\s*x\s*\d+$/i,
   'Interface':  /sata|nvme|sas/i,
   'Formato':    /^(2[.,]5|3[.,]5|m\.?2)/i,
 };
+const EXTRATORES = {
+  'Tecnologia': v => { const m = v.match(/\bddr\s?(\d)\b/i); return m ? 'DDR'+m[1] : ''; },
+  'Módulo':     v => { const m = v.match(/\b(lr|r|u|so-?)\s?dimm\b/i); return m ? m[0].toUpperCase().replace(/[-\s]/g,'') : ''; },
+  'ECC':        v => /\bnon[-\s]?ecc\b|sem ecc/i.test(v) ? 'Sem ECC' : (/\becc\b/i.test(v) ? 'ECC' : ''),
+  'Capacidade': v => { const m = v.match(/\b(\d+)\s*(gb|tb)\b/i); return m ? m[1]+m[2].toUpperCase() : ''; },
+  'Frequência': v => { const m = v.match(/\b(\d{3,4})\s*mhz\b/i); return m ? m[1]+'MHz' : ''; },
+  'Rank':       v => { const m = v.match(/\b(\d)\s*r\s*x\s*(\d+)\b/i); return m ? m[1]+'Rx'+m[2] : ''; },
+};
+const extrairDe = (nome, atrs) => { const f = EXTRATORES[nome]; if(!f) return ''; for(const v of Object.values(atrs||{})){ const r = f(String(v)); if(r) return r; } return ''; };
 function aplicarPadrao(){
   const t = templateDe(catEd.nome); if(!t) return;
   const antigos = catEd.campos.filter(c=>c.orig).map(c=>c.orig);
@@ -1566,6 +1693,8 @@ function aplicarPadrao(){
     return antigos.find(o=>!usados.has(o) && nomes.includes(semAcento(o)) && !Object.entries(PADROES_VALOR).some(([n,re])=>n!==nome && prods.some(p=>re.test(String(p.atrs?.[o]||''))))); };
   const map = {};
   t.campos.forEach(n=>{ const o = porConteudo(n); if(o){ map[n]=o; usados.add(o); } });
+  // 2º extrair de um valor combinado (ex.: "DDR4 RDIMM ECC" → DDR4 / RDIMM / ECC)
+  t.campos.forEach(n=>{ if(!map[n] && prods.some(p=>extrairDe(n, p.atrs))) map[n] = '__extrair__'; });
   t.campos.forEach(n=>{ if(!map[n]){ const o = porNome(n); if(o){ map[n]=o; usados.add(o); } } });
   catEd.antigos = antigos;
   catEd.campos = t.campos.map(nome=>({orig: map[nome] || null, nome}));
@@ -1575,12 +1704,14 @@ function aplicarPadrao(){
 function desenharCategoria(){
   abrirModal(`${cab('Editar categoria')}
     <div class="field"><label>Nome</label><input id="ceNome" value="${esc(catEd.nome)}" oninput="catEd.nome=this.value"></div>
-    ${templateDe(catEd.nome) && !catEd.padrao ? `<div class="notice">Esta categoria tem um padrão pronto (${esc(templateDe(catEd.nome).campos.join(', '))}). <button class="btn sm" style="margin-left:6px" onclick="aplicarPadrao()">Aplicar campos padrão</button></div>` : ''}
+    ${templateDe(catEd.nome) && !catEd.padrao && JSON.stringify(catEd.campos.map(c=>c.nome))!==JSON.stringify(templateDe(catEd.nome).campos) ? `<div class="notice">Os campos desta categoria estão diferentes do padrão atual (${esc(templateDe(catEd.nome).campos.join(', '))}). <button class="btn sm" style="margin-left:6px" onclick="aplicarPadrao()">Aplicar campos padrão</button></div>` : ''}
     ${catEd.padrao ? `<div class="notice" style="border-color:var(--blue)">Confira de qual campo antigo vem o valor de cada campo novo (o sistema sugeriu pelo conteúdo). Campos antigos não usados serão removidos dos produtos.</div>
       <div class="tw"><table><thead><tr><th>Campo novo</th><th>Valor vem de</th><th>Exemplo</th></tr></thead><tbody>
-      ${catEd.campos.map((c,i)=>{ const ex = c.orig ? produtos.find(p=>p.categoriaId===catEd.id && p.atrs?.[c.orig])?.atrs[c.orig] : '';
+      ${catEd.campos.map((c,i)=>{ const pex = c.orig==='__extrair__' ? produtos.find(p=>p.categoriaId===catEd.id && extrairDe(c.nome,p.atrs)) : null;
+        const ex = c.orig==='__extrair__' ? (pex ? extrairDe(c.nome, pex.atrs) : '') : c.orig ? produtos.find(p=>p.categoriaId===catEd.id && p.atrs?.[c.orig])?.atrs[c.orig] : '';
         return `<tr><td><b>${esc(c.nome)}</b></td><td><select onchange="catEd.campos[${i}].orig=this.value||null;desenharCategoria()" style="padding:6px 8px;font-size:14px">
-          <option value="">— vazio —</option>${(catEd.antigos||[]).map(o=>`<option value="${esc(o)}" ${o===c.orig?'selected':''}>${esc(o)}</option>`).join('')}</select></td>
+          <option value="">— vazio —</option>${(catEd.antigos||[]).map(o=>`<option value="${esc(o)}" ${o===c.orig?'selected':''}>${esc(o)}</option>`).join('')}
+          ${EXTRATORES[c.nome]?`<option value="__extrair__" ${c.orig==='__extrair__'?'selected':''}>extrair automaticamente</option>`:''}</select></td>
           <td class="muted mono" style="font-size:12px">${esc(ex||'')}${ex&&normalizar(c.nome,ex,null)!==ex?' → '+esc(normalizar(c.nome,ex,null)):''}</td></tr>`; }).join('')}
       </tbody></table></div>` : ''}
     ${catEd.padrao ? '' : `<label>Campos (na ordem em que formam o nome do produto)</label>
@@ -1609,7 +1740,7 @@ async function salvarCategoria(){
     const ops = [b=>b.update(db.collection('categorias').doc(catEd.id), {nome, campos:campos.map(c=>c.nome), ...extra})];
     const nomesUsados = new Set(produtos.filter(p=>p.categoriaId!==catEd.id).map(p=>p.nome.toLowerCase()));
     prods.forEach(p=>{
-      const atrs = {}; campos.forEach(c=>{ const v = c.orig ? normalizar(c.nome, p.atrs?.[c.orig], null) : ''; if(v) atrs[c.nome]=v; });
+      const atrs = {}; campos.forEach(c=>{ const v = c.orig==='__extrair__' ? extrairDe(c.nome, p.atrs) : c.orig ? normalizar(c.nome, p.atrs?.[c.orig], null) : ''; if(v) atrs[c.nome]=v; });
       const upd = {atrs, categoria:nome};
       if(catEd.renomear){
         let nn = [nome, ...campos.map(c=>atrs[c.nome]).filter(Boolean)].join(' ');

@@ -19,14 +19,14 @@
                 ex.: Memória RAM → [Marca, Uso, Modelo, Capacidade, Frequência]
     produtos    { nome, categoriaId, categoria, atrs{campo:valor} }
     pecas       { codigo, produtoId, compraId, fornecedor, custo, dataCompra, codFabricante,
-                  status, teste{resultado,obs,data}, anuncio{plataformas[],preco,data},
+                  status, teste{resultado,obs,data}, anuncio{plataformas[],preco,por{plat:{preco,taxaPct,taxaFixa}},data},
                   vendaId, destino{tipo,valorRecuperado,data,obs}, obs,
                   historico[{status,data}] }
     compras     { data, fornecedor, frete, total, linhas[{produtoId,qtd,valor}], pecaIds[] }
     vendas      { data, plataforma, valorTotal, taxa, frete, paraPecas, obs,
                   itens[{pecaId,produtoId,codigo,custo,valor,taxa,frete,lucro,
                          dataCompra,dataAnuncio,statusAnterior}] }
-    plataformas { nome, taxaPct, ativa }
+    plataformas { nome, taxaPct, taxaFixa, ativa }
     config/app  { proximoCodigo, plataformasIniciadas }
   ============================================================================
 -->
@@ -209,6 +209,14 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--panel-2)}
 @media (max-width:760px){ .ln .grid3{grid-template-columns:1fr 1fr} .ln .grid3 .lMarg{grid-column:span 2;padding-top:0} }
 .pot{display:flex;flex-wrap:wrap;gap:6px 22px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin-bottom:10px;font-size:13px}
 .pot b{font-size:15px;display:block}
+.anHead,.anl{display:grid;grid-template-columns:28px minmax(130px,1.3fr) 1fr .7fr .8fr minmax(130px,1fr);gap:8px;align-items:center}
+.anHead{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--text-dim);padding:0 0 4px}
+.anl{border-top:1px solid var(--line);padding:8px 0}
+.anl .field{margin:0} .anl .field label{display:none}
+.anl.off .anPl,.anl.off .field,.anl.off .anRes{opacity:.45}
+.anPl{font-weight:600}
+@media (max-width:760px){ .anHead{display:none} .anl{grid-template-columns:28px 1fr 1fr} .anl .field label{display:block}
+  .anl .anPl,.anl .anNome,.anl .anFP,.anl .anRes{grid-column:2 / span 2} .anl .anFT{grid-column:2} .anl .anFF{grid-column:3} .anl .anRes{text-align:left} }
 @media (min-width:761px){ td.num{white-space:nowrap} }
 .pot .lb{color:var(--text-dim)}
 .ln .lMatch{margin-top:-2px;min-height:16px}
@@ -296,7 +304,7 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center;justify-conten
     <section class="view active" id="v-estoque">
       <div class="stages" id="stages"></div>
       <div class="toolbar">
-        <input id="busca" type="search" placeholder="Buscar produto, código, cód. fabricante ou fornecedor" oninput="renderEstoque()">
+        <input id="busca" type="search" placeholder="Buscar produto, SKU, código, cód. fabricante ou fornecedor" oninput="renderEstoque()">
       </div>
       <div class="filtros" id="filtrosEstoque"></div>
       <div id="potencial"></div>
@@ -479,13 +487,55 @@ function ligar(){
     err => { console.error(col, err); if(auth.currentUser) toast('Erro ao carregar '+col+'.'); }
   ));
   ouvir('categorias', v=>categorias=v.sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR')));
-  ouvir('produtos', v=>produtos=v.sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR',{numeric:true})));
+  ouvir('produtos', v=>{ produtos=v.sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR',{numeric:true})); preencherSkus(); });
   ouvir('pecas', v=>pecas=v);
   ouvir('vendas', v=>vendas=v);
   ouvir('plataformas', v=>{ plataformas=v.sort((a,b)=>a.nome.localeCompare(b.nome)); iniciarPlataformas(); });
   unsubs.push(db.collection('config').doc('app').onSnapshot(d=>{ configApp = d.exists ? d.data() : {}; configCarregada = true; iniciarPlataformas(); }, err=>console.error(err)));
 }
 function desligar(){ unsubs.forEach(u=>u()); unsubs=[]; }
+
+// =====================================================================
+// SKU — um por produto (modelo), para usar nos anúncios das plataformas.
+// Legível: RAM-D4-32G-3200-RD-2R4-SAM. Gerado uma vez e não muda mais
+// sozinho (mesmo que o nome do produto mude), para não quebrar anúncios.
+// =====================================================================
+const skuLimpoLivre = v => semAcento(v).toUpperCase().replace(/[^A-Z0-9-]/g,'').replace(/-+/g,'-').replace(/^-|-$/g,'');
+const skuLimpo = v => semAcento(v).toUpperCase().replace(/[^A-Z0-9]/g,'');
+function skuBase(prod){
+  const a = prod.atrs||{}, cat = prod.categoria || tipoPorId(prod.categoriaId)?.nome || '';
+  // vale também para produtos no formato antigo ("DDR4 RDIMM ECC" num campo só)
+  const val = n => (a[n] ? normalizar(n, a[n], prod.categoriaId) : '') || extrairDe(n, a);
+  const marca = skuLimpo(a.Marca||'').slice(0,3);
+  let partes;
+  if(/mem|ram/i.test(semAcento(cat))){
+    const mod = val('Módulo').toUpperCase();
+    partes = ['RAM', val('Tecnologia').replace(/^DDR/i,'D'), val('Capacidade').replace(/B$/i,''), val('Frequência').replace(/mhz/i,''),
+      ({RDIMM:'RD', LRDIMM:'LR', UDIMM:'UD', SODIMM:'SO'}[mod]||'') + (mod==='UDIMM'&&val('ECC')==='ECC'?'E':''),
+      val('Rank').replace(/rx/i,'R'), marca];
+  } else {
+    partes = [skuLimpo(cat).slice(0,3), ...Object.entries(a).filter(([k])=>k!=='Marca').map(([k,v])=>skuLimpo(normalizar(k,v,prod.categoriaId)).replace(/([0-9])([GT])B$/,'$1$2').slice(0,8)), marca];
+  }
+  return partes.filter(Boolean).join('-').slice(0,40) || 'PROD';
+}
+// sem repetir: o segundo igual vira ...-2, ...-3
+function skuUnico(base, ignorarId, reservados=new Set()){
+  const usados = new Set([...produtos.filter(p=>p.id!==ignorarId && p.sku).map(p=>p.sku.toUpperCase()), ...reservados]);
+  let sku = base, i = 1; while(usados.has(sku.toUpperCase())) sku = `${base}-${++i}`;
+  reservados.add(sku.toUpperCase()); return sku;
+}
+let preenchendoSku = false;
+async function preencherSkus(){
+  const sem = produtos.filter(p=>!p.sku); if(!sem.length || preenchendoSku) return;
+  preenchendoSku = true;
+  try{
+    const res = new Set();
+    for(let i=0;i<sem.length;i+=450){ const b = db.batch();
+      sem.slice(i,i+450).forEach(p=>b.update(db.collection('produtos').doc(p.id), {sku: skuUnico(skuBase(p), p.id, res)})); await b.commit(); }
+  }catch(e){ console.error('sku', e); }
+  finally{ preenchendoSku = false; }
+}
+async function copiarTexto(t){ try{ await navigator.clipboard.writeText(t); toast('Copiado: '+t); }catch(e){ prompt('Copie:', t); } }
 
 // Na primeira vez (banco novo), cria o Mercado Livre como plataforma.
 // Uma marca em config/app garante que isso acontece uma única vez — se
@@ -545,7 +595,7 @@ function renderEstoque(){
   let lista = pecas.filter(fn).filter(p=>passaFiltro('estoque', p.produtoId)).filter(p=>{
     if(!q) return true;
     const pr = produtoPorId(p.produtoId);
-    return [nomeProduto(p.produtoId), p.codigo, p.fornecedor, p.codFabricante, pr?.categoria, ...Object.values(pr?.atrs||{})].join(' ').toLowerCase().includes(q);
+    return [nomeProduto(p.produtoId), p.codigo, p.fornecedor, p.codFabricante, pr?.sku, pr?.categoria, ...Object.values(pr?.atrs||{})].join(' ').toLowerCase().includes(q);
   });
   $('potencial').innerHTML = potencialHTML(lista);
   // em estoque: mais antigas primeiro (o que está parado aparece no topo); histórico: mais recentes primeiro
@@ -607,7 +657,7 @@ function linhaPeca(p){
     ${vendivel ? `<input type="checkbox" class="ck" ${selecao.has(p.id)?'checked':''} onclick="event.stopPropagation();toggleSel('${p.id}')" aria-label="Selecionar">` : ''}
     <div class="b">
       <div class="nm">${esc(nomeProduto(p.produtoId))}</div>
-      <div class="meta"><span class="mono">${esc(p.codigo)}</span>${p.codFabricante?` · <span class="mono">${esc(p.codFabricante)}</span>`:''} · ${statusChip(p.status)}${esc(preco)}</div>
+      <div class="meta">${produtoPorId(p.produtoId)?.sku?`<span class="mono" style="color:var(--blue-bright)">${esc(produtoPorId(p.produtoId).sku)}</span> · `:''}<span class="mono">${esc(p.codigo)}</span>${p.codFabricante?` · <span class="mono">${esc(p.codFabricante)}</span>`:''} · ${statusChip(p.status)}${esc(preco)}</div>
     </div>
     <div class="r">
       <div class="num">${money(p.custo)}</div>
@@ -630,7 +680,7 @@ function linhaGrupo(k, ps){
       <div class="gq">${ps.length}×</div>
       <div class="b">
         <div class="nm">${esc(nomeProduto(ps[0].produtoId))}</div>
-        <div class="meta"><span class="mono">${esc(ps[0].codigo)} … ${esc(ps[ps.length-1].codigo)}</span> · ${statusChip(st)}${fabs.length===1?` · <span class="mono">${esc(fabs[0])}</span>`:fabs.length>1?` · ${fabs.length} cód. fabricante`:''}${precos.length===1?` · anunciadas por ${money(precos[0])}`:!precos.length&&!ehHistorico(st)&&produtoPorId(ps[0].produtoId)?.precoVenda?` · venda esperada ${money(produtoPorId(ps[0].produtoId).precoVenda)}/un`:''}${nSel?` · <b style="color:var(--blue-bright)">${nSel} selecionada(s)</b>`:''}</div>
+        <div class="meta">${produtoPorId(ps[0].produtoId)?.sku?`<span class="mono" style="color:var(--blue-bright)">${esc(produtoPorId(ps[0].produtoId).sku)}</span> · `:''}<span class="mono">${esc(ps[0].codigo)} … ${esc(ps[ps.length-1].codigo)}</span> · ${statusChip(st)}${fabs.length===1?` · <span class="mono">${esc(fabs[0])}</span>`:fabs.length>1?` · ${fabs.length} cód. fabricante`:''}${precos.length===1?` · anunciadas por ${money(precos[0])}`:!precos.length&&!ehHistorico(st)&&produtoPorId(ps[0].produtoId)?.precoVenda?` · venda esperada ${money(produtoPorId(ps[0].produtoId).precoVenda)}/un`:''}${nSel?` · <b style="color:var(--blue-bright)">${nSel} selecionada(s)</b>`:''}</div>
       </div>
       <div class="r">
         <div class="num">${money(total)}</div>
@@ -882,7 +932,7 @@ async function salvarCompra(){
   // se a transação precisar repetir, nada duplica; dois itens com a mesma
   // especificação nova viram um produto só.
   const novasCats = {}, novosProds = {};
-  const precosProd = {};   // produtoId → preços informados (o último item vence)
+  const precosProd = {}, skusNovos = new Set();   // produtoId → preços informados (o último item vence)
   itens.forEach(it=>{
     let catId = it.sp.realCat?.id;
     if(!catId){ const key = it.sp.t.nome.toLowerCase();
@@ -891,7 +941,8 @@ async function salvarCompra(){
     it.catId = catId;
     if(it.sp.prod) it.produtoId = it.sp.prod.id;
     else { const key = catId+'|'+JSON.stringify(Object.entries(it.sp.atrs).map(([a,b])=>[a,String(b).toLowerCase()]).sort());
-      novosProds[key] ||= {id: db.collection('produtos').doc().id, nome: it.sp.nome, categoriaId: catId, categoria: it.sp.t.nome, atrs: it.sp.atrs};
+      if(!novosProds[key]){ const np = {id: db.collection('produtos').doc().id, nome: it.sp.nome, categoriaId: catId, categoria: it.sp.t.nome, atrs: it.sp.atrs};
+        np.sku = skuUnico(skuBase(np), null, skusNovos); novosProds[key] = np; }
       it.produtoId = novosProds[key].id; }
     if(Object.keys(it.precos).length) precosProd[it.produtoId] = {...(precosProd[it.produtoId]||{}), ...it.precos};
   });
@@ -952,12 +1003,13 @@ function abrirPeca(id){
   abrirModal(`${cab(esc(prod?.nome||'Peça'))}
     <div style="margin:-8px 0 14px">${statusChip(p.status)} <span class="mono muted" style="margin-left:6px">${esc(p.codigo)}</span></div>
     <dl class="kv">
+      ${prod?.sku ? `<dt>SKU</dt><dd><span class="mono">${esc(prod.sku)}</span> <a href="#" style="color:var(--blue-bright);font-size:13px" onclick="copiarTexto(${esc(JSON.stringify(prod.sku))});return false">copiar</a></dd>` : ''}
       <dt>Custo</dt><dd class="num">${money(p.custo)}</dd>
       <dt>Comprada em</dt><dd>${dataBR(p.dataCompra)} <span class="muted">(${dias(p.dataCompra, p.status==='vendida'&&venda?venda.data:null)} dias${p.status==='vendida'?' até vender':''})</span></dd>
       <dt>Fornecedor</dt><dd>${esc(p.fornecedor||'—')}</dd>
       ${p.codFabricante ? `<dt>Cód. fabricante</dt><dd class="mono">${esc(p.codFabricante)}</dd>` : ''}
       ${p.teste ? `<dt>Teste</dt><dd>${p.teste.resultado==='aprovada'?'<span class="profit">Aprovada</span>':'<span class="loss">Reprovada</span>'} em ${dataBR(p.teste.data)}${p.teste.obs?`<div class="muted" style="font-size:13px">${esc(p.teste.obs)}</div>`:''}</dd>` : ''}
-      ${p.anuncio ? `<dt>Anúncio</dt><dd>${esc((p.anuncio.plataformas||[]).join(', ')||'—')}${p.anuncio.preco?` · ${money(p.anuncio.preco)}`:''}</dd>` : ''}
+      ${p.anuncio ? `<dt>Anúncio</dt><dd>${(p.anuncio.plataformas||[]).map(nm=>{ const x = p.anuncio.por?.[nm]; return `<div>${esc(nm)}${x?.preco?` · ${money(x.preco)}`:(!p.anuncio.por&&p.anuncio.preco?` · ${money(p.anuncio.preco)}`:'')}${x&&(x.taxaPct||x.taxaFixa)?` <span class="muted" style="font-size:12px">(taxa ${x.taxaPct?pct(x.taxaPct):''}${x.taxaPct&&x.taxaFixa?' + ':''}${x.taxaFixa?money(x.taxaFixa):''})</span>`:''}</div>`; }).join('')||'—'}</dd>` : ''}
       ${item ? `<dt>Venda</dt><dd>${esc(venda.plataforma)} · ${money(item.valor)}<div class="${item.lucro>=0?'profit':'loss'} num" style="font-size:13px">lucro ${money(item.lucro)} (${pct(item.custo>0?item.lucro/item.custo*100:0)} s/ custo)</div></dd>` : ''}
       ${p.destino ? `<dt>${p.status==='devolvida'?'Devolução':'Descarte'}</dt><dd>${dataBR(p.destino.data)}${p.status==='devolvida'?` · recuperado ${money(p.destino.valorRecuperado)}`:''}<div class="loss num" style="font-size:13px">perda ${money((p.custo||0)-(p.destino.valorRecuperado||0))}</div>${p.destino.obs?`<div class="muted" style="font-size:13px">${esc(p.destino.obs)}</div>`:''}</dd>` : ''}
       ${p.obs ? `<dt>Obs.</dt><dd>${esc(p.obs)}</dd>` : ''}
@@ -1006,28 +1058,90 @@ async function salvarTeste(ids, resultado){
 }
 function aprovarSelecionadas(){ abrirTeste(selecionadas().map(p=>p.id)); }
 
+// =====================================================================
+// ANUNCIAR — uma linha por plataforma: preço anunciado, taxa % e taxa fixa
+// por peça, com o quanto você recebe e o lucro. As taxas usadas ficam
+// salvas como padrão da plataforma para o próximo anúncio.
+// =====================================================================
+const PLAT_SUGERIDAS = ['Mercado Livre','Shopee','Facebook Marketplace','OLX'];
+let an = null;
 function abrirAnuncio(ps){
   ps = ps.filter(Boolean); if(!ps.length) return;
   const atual = ps.length===1 ? ps[0].anuncio : null;
-  const ativas = plataformas.filter(p=>p.ativa!==false);
-  abrirModal(`${cab(ps.length>1?`Anunciar ${ps.length} peças`:'Anunciar')}
-    <div class="field"><label>Onde está anunciada</label>
-      <div class="checks" id="aPlat">${ativas.map(pl=>`<label><input type="checkbox" value="${esc(pl.nome)}" ${(!atual&&ativas.length===1)||(atual?.plataformas||[]).includes(pl.nome)?'checked':''}>${esc(pl.nome)}</label>`).join('') || '<span class="muted">Cadastre plataformas em Ajustes.</span>'}</div></div>
-    <div class="field"><label>Preço anunciado ${ps.length>1?'(por peça)':''} (R$)</label><input id="aPreco" inputmode="decimal" value="${atual?.preco?n2(atual.preco):produtoPorId(ps[0].produtoId)?.precoVenda&&ps.every(p=>p.produtoId===ps[0].produtoId)?n2(produtoPorId(ps[0].produtoId).precoVenda):''}" placeholder="0,00">
-      <div class="hint">Opcional — serve de referência na hora da venda.</div></div>
-    <div class="actions"><button class="btn ghost" onclick="fecharModal()">Cancelar</button><button class="btn primary" onclick="salvarAnuncio(${esc(JSON.stringify(ps.map(p=>p.id)))})">Salvar</button></div>`);
+  const mesmoProd = ps.every(p=>p.produtoId===ps[0].produtoId);
+  const base = atual?.preco || (mesmoProd ? produtoPorId(ps[0].produtoId)?.precoVenda : 0) || 0;
+  const ativas = plataformas.filter(p=>p.ativa!==false || (atual?.plataformas||[]).includes(p.nome));
+  an = {ids: ps.map(p=>p.id), custo: ps.reduce((s,p)=>s+(p.custo||0),0)/ps.length, linhas: ativas.map(pl=>{
+    const pa = atual?.por?.[pl.nome], on = (atual?.plataformas||[]).includes(pl.nome) || (!atual && ativas.length===1);
+    return {nome:pl.nome, on, preco: pa?.preco ?? (on&&atual?.preco) ?? base, taxaPct: pa?.taxaPct ?? pl.taxaPct ?? 0, taxaFixa: pa?.taxaFixa ?? pl.taxaFixa ?? 0, nova:false};
+  }), base};
+  desenharAnuncio();
 }
-async function salvarAnuncio(ids){
-  const plats = [...document.querySelectorAll('#aPlat input:checked')].map(i=>i.value);
-  if(!plats.length) return toast('Marque pelo menos uma plataforma.');
-  const preco = num($('aPreco').value);
+function anLer(){
+  document.querySelectorAll('#anLinhas .anl').forEach((d,i)=>{ const l = an.linhas[i]; if(!l) return;
+    l.on = d.querySelector('.anOn').checked; l.preco = num(d.querySelector('.anPreco').value);
+    l.taxaPct = num(d.querySelector('.anPct').value); l.taxaFixa = num(d.querySelector('.anFixa').value);
+    const nm = d.querySelector('.anNome'); if(nm) l.nome = nm.value.trim(); });
+}
+function anAdd(nome){
+  anLer();
+  if(nome && an.linhas.some(l=>l.nome.toLowerCase()===nome.toLowerCase())) return;
+  const ex = plataformas.find(p=>p.nome.toLowerCase()===String(nome).toLowerCase());
+  an.linhas.push({nome:ex?.nome||nome||'', on:true, preco:an.base, taxaPct:ex?.taxaPct||0, taxaFixa:ex?.taxaFixa||0, nova:!nome});
+  desenharAnuncio();
+  if(!nome) setTimeout(()=>[...document.querySelectorAll('.anNome')].pop()?.focus(), 0);
+}
+function anCalc(){
+  anLer();
+  document.querySelectorAll('#anLinhas .anl').forEach((d,i)=>{ const l = an.linhas[i];
+    const rec = l.preco - l.preco*l.taxaPct/100 - l.taxaFixa, luc = rec - an.custo;
+    d.classList.toggle('off', !l.on);
+    d.querySelector('.anRes').innerHTML = l.preco>0 ? `<div class="num">${money(rec)}</div><div class="num ${luc>=0?'profit':'loss'}" style="font-size:12px">${money(luc)} (${pct(an.custo>0?luc/an.custo*100:0)})</div>` : '<span class="muted">—</span>';
+  });
+}
+function desenharAnuncio(){
+  const n = an.ids.length;
+  const faltam = PLAT_SUGERIDAS.filter(nm=>!an.linhas.some(l=>l.nome.toLowerCase()===nm.toLowerCase()));
+  abrirModal(`${cab(n>1?`Anunciar ${n} peças`:'Anunciar')}
+    <div class="hint" style="margin:-6px 0 10px">Marque onde está anunciada. Valores <b>por peça</b> · custo ${n>1?'médio ':''}${money(an.custo)}.</div>
+    <div class="anHead"><span></span><span>Plataforma</span><span>Preço anunciado</span><span>Taxa %</span><span>Taxa fixa R$</span><span class="r">Você recebe · lucro</span></div>
+    <div id="anLinhas">${an.linhas.map((l,i)=>`<div class="anl ${l.on?'':'off'}">
+      <input type="checkbox" class="anOn ck" ${l.on?'checked':''} onchange="anCalc()" aria-label="Anunciada">
+      ${l.nova ? `<input class="anNome" placeholder="Nome da plataforma" value="${esc(l.nome)}">` : `<div class="anPl">${esc(l.nome)}</div>`}
+      <div class="field anFP"><label>Preço (R$)</label><input class="anPreco" inputmode="decimal" value="${l.preco?n2(l.preco):''}" placeholder="0,00" oninput="anCalc()"></div>
+      <div class="field anFT"><label>Taxa %</label><input class="anPct" inputmode="decimal" value="${l.taxaPct?String(l.taxaPct).replace('.',','):''}" placeholder="0" oninput="anCalc()"></div>
+      <div class="field anFF"><label>Taxa fixa R$</label><input class="anFixa" inputmode="decimal" value="${l.taxaFixa?n2(l.taxaFixa):''}" placeholder="0,00" oninput="anCalc()"></div>
+      <div class="anRes r"></div></div>`).join('')}</div>
+    <div class="actions" style="justify-content:flex-start;margin-top:8px">
+      ${faltam.map(nm=>`<button class="btn sm" style="flex:0 0 auto" onclick="anAdd(${esc(JSON.stringify(nm))})">+ ${esc(nm)}</button>`).join('')}
+      <button class="btn sm" style="flex:0 0 auto" onclick="anAdd('')">+ Outra</button></div>
+    <div class="hint">Taxa % = comissão sobre o preço. Taxa fixa = valor cobrado por venda (ex.: tarifa fixa do Mercado Livre ou da Shopee). As taxas que você usar ficam salvas para o próximo anúncio.</div>
+    <div class="actions"><button class="btn ghost" onclick="fecharModal()">Cancelar</button><button class="btn primary" onclick="salvarAnuncio()">Salvar</button></div>`, true);
+  anCalc();
+}
+async function salvarAnuncio(){
+  anLer();
+  const sel = an.linhas.filter(l=>l.on);
+  if(!sel.length) return toast('Marque pelo menos uma plataforma.');
+  if(sel.some(l=>!l.nome)) return toast('Informe o nome da nova plataforma.');
+  if(new Set(sel.map(l=>l.nome.toLowerCase())).size!==sel.length) return toast('Plataforma repetida.');
+  if(sel.some(l=>l.taxaPct<0||l.taxaPct>100||l.taxaFixa<0||l.preco<0)) return toast('Confira preço e taxas.');
+  // nome digitado igual a uma plataforma existente usa a existente
+  sel.forEach(l=>{ const ex = plataformas.find(p=>p.nome.toLowerCase()===l.nome.toLowerCase()); if(ex) l.nome = ex.nome; });
+  const por = {}; sel.forEach(l=>por[l.nome] = {preco:r2(l.preco), taxaPct:l.taxaPct, taxaFixa:r2(l.taxaFixa)});
+  const precos = sel.map(l=>l.preco).filter(v=>v>0);
+  const preco = precos.length ? Math.min(...precos) : 0;   // referência: o menor preço anunciado
   try{
     const b = db.batch();
-    ids.map(pecaPorId).filter(Boolean).forEach(p=>{
-      const anuncio = {plataformas:plats, preco, data: p.anuncio?.data || hoje()};
+    an.ids.map(pecaPorId).filter(Boolean).forEach(p=>{
+      const anuncio = {plataformas: sel.map(l=>l.nome), preco, por, data: p.anuncio?.data || hoje()};
       const upd = p.status==='anunciada' ? {anuncio} : comHistorico(p, 'anunciada', hoje(), {anuncio});
       b.update(db.collection('pecas').doc(p.id), upd);
     });
+    // plataformas novas são criadas; as taxas usadas viram o padrão de cada uma
+    sel.forEach(l=>{ const ex = plataformas.find(p=>p.nome===l.nome);
+      if(!ex) b.set(db.collection('plataformas').doc(), {nome:l.nome, taxaPct:l.taxaPct, taxaFixa:r2(l.taxaFixa), ativa:true});
+      else if(ex.taxaPct!==l.taxaPct || (ex.taxaFixa||0)!==r2(l.taxaFixa) || ex.ativa===false) b.update(db.collection('plataformas').doc(ex.id), {taxaPct:l.taxaPct, taxaFixa:r2(l.taxaFixa), ativa:true}); });
     await b.commit(); fecharModal(); limparSelecao(); toast('Anúncio salvo.');
   }catch(e){ console.error(e); toast('Erro ao salvar.'); }
 }
@@ -1104,7 +1218,9 @@ function abrirTextoAnuncio(id){
   const p = pecaPorId(id); if(!p) return;
   const rodape = configApp.anuncioRodape || RODAPE_PADRAO;
   const titulo = tituloAnuncio(p);
+  const sku = produtoPorId(p.produtoId)?.sku;
   abrirModal(`${cab('Texto do anúncio')}
+    ${sku ? `<div class="field"><label>SKU (campo "SKU" do anúncio)</label><div style="display:flex;gap:8px"><input id="taSku" class="mono" value="${esc(sku)}" readonly><button class="btn sm" onclick="copiarCampo('taSku')">Copiar</button></div></div>` : ''}
     <div class="field"><label>Título <span class="muted" id="taN">(${titulo.length}/60)</span></label>
       <div style="display:flex;gap:8px"><input id="taTit" value="${esc(titulo)}" maxlength="60" oninput="$('taN').textContent='('+this.value.length+'/60)'"><button class="btn sm" onclick="copiarCampo('taTit')">Copiar</button></div></div>
     <div class="field"><label>Descrição</label>
@@ -1182,21 +1298,21 @@ let taxaEditada = false;
 function abrirVenda(ps){
   ps = ps.filter(p=>p && VENDIVEIS.includes(p.status)); if(!ps.length) return;
   const ativas = plataformas.filter(p=>p.ativa!==false);
-  const sugestao = ps.every(p=>precoEsperado(p)>0) ? ps.reduce((s,p)=>s+precoEsperado(p),0) : 0;
+  const sugestao = sugestaoVenda(ps, null);
   const anunciadaEm = ps[0].anuncio?.plataformas?.[0];
   const platPadrao = ativas.find(p=>p.nome===anunciadaEm)?.nome || ativas[0]?.nome || '';
   const paraPecas = ps.some(p=>p.status==='reprovada');
-  taxaEditada = false;
+  taxaEditada = false; valorEditado = false;
   abrirModal(`${cab(ps.length>1?`Vender lote · ${ps.length} peças`:'Registrar venda')}
     <div class="panel" style="padding:8px 12px;margin-bottom:12px;max-height:150px;overflow:auto">
       ${ps.map(p=>`<div style="display:flex;justify-content:space-between;gap:8px;font-size:13px;padding:3px 0"><span>${esc(nomeProduto(p.produtoId))} <span class="mono muted">${esc(p.codigo)}</span></span><span class="num muted">${money(p.custo)}</span></div>`).join('')}
     </div>
     <div class="row">
-      <div class="field"><label>Vendeu por onde</label><select id="vPlat" onchange="taxaEditada=false;calcVenda()">${ativas.map(p=>`<option ${p.nome===platPadrao?'selected':''}>${esc(p.nome)}</option>`).join('')}<option value="__outra__">Outra…</option></select>
+      <div class="field"><label>Vendeu por onde</label><select id="vPlat" onchange="taxaEditada=false;calcVenda(true)">${ativas.map(p=>`<option ${p.nome===platPadrao?'selected':''}>${esc(p.nome)}</option>`).join('')}<option value="__outra__">Outra…</option></select>
         <input id="vPlatOutra" placeholder="Nome da plataforma" style="display:none;margin-top:6px"></div>
       <div class="field"><label>Data</label><input type="date" id="vData" value="${hoje()}"></div>
     </div>
-    <div class="field"><label>Valor da venda ${ps.length>1?'(total do lote)':''} (R$)</label><input id="vValor" inputmode="decimal" value="${sugestao?n2(sugestao):''}" placeholder="0,00" oninput="calcVenda()"></div>
+    <div class="field"><label>Valor da venda ${ps.length>1?'(total do lote)':''} (R$)</label><input id="vValor" inputmode="decimal" value="${sugestao?n2(sugestao):''}" placeholder="0,00" oninput="valorEditado=true;calcVenda()"></div>
     <div class="row">
       <div class="field"><label>Taxa da plataforma (R$)</label><input id="vTaxa" inputmode="decimal" placeholder="0,00" oninput="taxaEditada=true;calcVenda()"><div class="hint" id="vTaxaHint"></div></div>
       <div class="field"><label>Frete pago por você (R$)</label><input id="vFrete" inputmode="decimal" placeholder="0,00" oninput="calcVenda()"></div>
@@ -1207,17 +1323,31 @@ function abrirVenda(ps){
     <div class="actions"><button class="btn ghost" onclick="fecharModal()">Cancelar</button><button class="btn sell" id="vSalvar" onclick="salvarVenda(${esc(JSON.stringify(ps.map(p=>p.id)))})">Confirmar venda</button></div>`);
   $('vPlat').addEventListener('change',()=>{ const o=$('vPlat').value==='__outra__'; $('vPlatOutra').style.display=o?'block':'none'; if(o) $('vPlatOutra').focus(); });
   $('modal').dataset.ids = JSON.stringify(ps.map(p=>p.id));
-  calcVenda();
+  calcVenda(true);
 }
-function calcVenda(){
+// preço sugerido: o anunciado naquela plataforma (ou o geral / venda esperada)
+function sugestaoVenda(ps, plat){
+  const v = p => (plat && p.anuncio?.por?.[plat]?.preco) || precoEsperado(p);
+  return ps.every(p=>v(p)>0) ? r2(ps.reduce((s,p)=>s+v(p),0)) : 0;
+}
+// taxa: % e fixa do anúncio naquela plataforma, senão o padrão da plataforma
+function taxasVenda(ps, nome){
+  const pl = plataformas.find(p=>p.nome===nome);
+  const t = p => p.anuncio?.por?.[nome] || {taxaPct: pl?.taxaPct||0, taxaFixa: pl?.taxaFixa||0};
+  return {pct: t(ps[0]).taxaPct||0, fixa: ps.reduce((s,p)=>s+(t(p).taxaFixa||0),0)};
+}
+let valorEditado = false;
+function calcVenda(platMudou){
   const ps = JSON.parse($('modal').dataset.ids||'[]').map(pecaPorId).filter(Boolean);
-  const plat = plataformas.find(p=>p.nome===$('vPlat').value);
+  const nome = $('vPlat').value, plat = plataformas.find(p=>p.nome===nome);
+  if(platMudou && !valorEditado){ const sg = sugestaoVenda(ps, nome); if(sg) $('vValor').value = n2(sg); }
   const valor = num($('vValor').value);
+  const tx = taxasVenda(ps, nome);
   if(!taxaEditada){
-    const t = plat?.taxaPct ? r2(valor*plat.taxaPct/100) : 0;
+    const t = r2(valor*tx.pct/100 + (valor>0 ? tx.fixa : 0));
     $('vTaxa').value = t ? n2(t) : '';
   }
-  $('vTaxaHint').textContent = plat?.taxaPct ? `Sugerido: ${pct(plat.taxaPct)} da venda` : (plat ? 'Defina a taxa padrão em Ajustes' : '');
+  $('vTaxaHint').textContent = tx.pct||tx.fixa ? `Sugerido: ${tx.pct?pct(tx.pct)+' da venda':''}${tx.pct&&tx.fixa?' + ':''}${tx.fixa?money(tx.fixa)+' fixa':''}` : (plat ? 'Sem taxa cadastrada — informe no anúncio ou em Ajustes' : '');
   const taxa = num($('vTaxa').value), frete = num($('vFrete').value);
   const custo = ps.reduce((s,p)=>s+(p.custo||0),0);
   const lucro = valor - taxa - frete - custo;
@@ -1407,7 +1537,7 @@ function renderInsights(){
     const un = (v,n) => n ? `<div class="muted" style="font-size:12px">${money(v/n)}/un</div>` : '';
     html += `<h3 style="margin:18px 0 8px">Por produto <span class="tag">clique para definir os preços</span></h3>
     <div class="panel" style="padding:4px 10px"><div class="tw"><table class="stack"><thead><tr><th>Produto</th><th class="r">Qtd</th><th class="r">Custo</th><th class="r">Venda esperada</th><th class="r">Lucro</th><th class="r">No mínimo</th><th class="r">Lucro no mín.</th><th class="r">% do custo</th></tr></thead><tbody>
-      ${rowsP.map(r=>`<tr style="cursor:pointer" onclick="abrirProdutoForm('${r.id}')"><td class="first">${esc(r.prod?.nome||'(produto removido)')}${r.sem?` <span style="color:var(--gold);font-size:12px">· ${r.sem===r.n?'sem preço':r.sem+' sem preço'}</span>`:''}</td>
+      ${rowsP.map(r=>`<tr style="cursor:pointer" onclick="abrirProdutoForm('${r.id}')"><td class="first">${esc(r.prod?.nome||'(produto removido)')}${r.prod?.sku?`<div class="mono" style="font-size:12px;color:var(--blue-bright)">${esc(r.prod.sku)}</div>`:''}${r.sem?` <span style="color:var(--gold);font-size:12px">· ${r.sem===r.n?'sem preço':r.sem+' sem preço'}</span>`:''}</td>
         <td data-l="Qtd" class="r num">${r.n}</td>
         <td data-l="Custo" class="r num">${money(r.custo)}${un(r.custo,r.n)}</td>
         <td data-l="Venda esperada" class="r num">${r.nPot?money(r.pot)+un(r.pot,r.nPot):'<span style="color:var(--gold)">definir</span>'}</td>
@@ -1503,7 +1633,7 @@ function renderInsights(){
 // =====================================================================
 function renderConfig(){
   $('cfgPlataformas').innerHTML = (plataformas.length ? `<div class="tw"><table><thead><tr><th>Plataforma</th><th class="r">Taxa padrão</th><th></th></tr></thead><tbody>
-    ${plataformas.map(p=>`<tr><td>${esc(p.nome)}${p.ativa===false?' <span class="chip">inativa</span>':''}</td><td class="r num">${pct(p.taxaPct||0)}</td>
+    ${plataformas.map(p=>`<tr><td>${esc(p.nome)}${p.ativa===false?' <span class="chip">inativa</span>':''}</td><td class="r num">${pct(p.taxaPct||0)}${p.taxaFixa?` + ${money(p.taxaFixa)}`:''}</td>
       <td class="r"><button class="btn sm" onclick="abrirPlataforma('${p.id}')">editar</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Nenhuma plataforma.</div>')
     + `<div class="actions"><button class="btn sm" onclick="abrirPlataforma()">+ Adicionar plataforma</button></div>
     <div class="hint">A taxa padrão (% sobre a venda) vem sugerida na hora de vender e pode ser ajustada em cada venda.</div>`;
@@ -1512,16 +1642,18 @@ function abrirPlataforma(id){
   const p = id ? plataformas.find(x=>x.id===id) : {nome:'', taxaPct:0, ativa:true};
   abrirModal(`${cab(id?'Editar plataforma':'Nova plataforma')}
     <div class="field"><label>Nome</label><input id="pNome" value="${esc(p.nome)}" placeholder="Ex.: Shopee, OLX, Instagram"></div>
-    <div class="field"><label>Taxa padrão (% sobre a venda)</label><input id="pTaxa" inputmode="decimal" value="${p.taxaPct?String(p.taxaPct).replace('.',','):''}" placeholder="Ex.: 16,5"></div>
+    <div class="row"><div class="field"><label>Taxa padrão (% sobre a venda)</label><input id="pTaxa" inputmode="decimal" value="${p.taxaPct?String(p.taxaPct).replace('.',','):''}" placeholder="Ex.: 16,5"></div>
+      <div class="field"><label>Taxa fixa por venda (R$)</label><input id="pFixa" inputmode="decimal" value="${p.taxaFixa?n2(p.taxaFixa):''}" placeholder="Ex.: 4,00"></div></div>
     <div class="checks" style="margin-bottom:8px"><label><input type="checkbox" id="pAtiva" ${p.ativa!==false?'checked':''}>Ativa (aparece nas opções de anúncio e venda)</label></div>
     <div class="actions">${id?`<button class="btn danger" onclick="excluirPlataforma('${id}')">Excluir</button>`:''}<button class="btn primary" onclick="salvarPlataforma(${id?`'${id}'`:'null'})">Salvar</button></div>`);
 }
 async function salvarPlataforma(id){
-  const nome = $('pNome').value.trim(), taxaPct = num($('pTaxa').value);
+  const nome = $('pNome').value.trim(), taxaPct = num($('pTaxa').value), taxaFixa = r2(num($('pFixa').value));
   if(!nome) return toast('Informe o nome.');
   if(taxaPct<0||taxaPct>100) return toast('Taxa deve estar entre 0 e 100%.');
+  if(taxaFixa<0) return toast('Taxa fixa inválida.');
   if(plataformas.some(p=>p.id!==id && p.nome.toLowerCase()===nome.toLowerCase())) return toast('Já existe uma plataforma com esse nome.');
-  try{ await (id ? db.collection('plataformas').doc(id) : db.collection('plataformas').doc()).set({nome, taxaPct, ativa:$('pAtiva').checked}, {merge:true}); fecharModal(); toast('Plataforma salva.'); }
+  try{ await (id ? db.collection('plataformas').doc(id) : db.collection('plataformas').doc()).set({nome, taxaPct, taxaFixa, ativa:$('pAtiva').checked}, {merge:true}); fecharModal(); toast('Plataforma salva.'); }
   catch(e){ console.error(e); toast('Erro ao salvar.'); }
 }
 async function excluirPlataforma(id){
@@ -1616,7 +1748,7 @@ function abrirProdutoForm(id, opts={}){
   const catId = p?.categoriaId || ultimaCategoria || categorias[0]?.id || '__nova__';
   pf = {camada: opts.camada||1, id: id||null, onSave: opts.onSave||null, nomeEditado: !!p, nome: p?.nome||'',
         catId: tipoPorId(catId) ? catId : (tiposDisponiveis()[0]?.id || '__nova__'), novaCatNome:'', valores: {...(p?.atrs||{})},
-        precoVenda: p?.precoVenda||0, precoMin: p?.precoMin||0};
+        precoVenda: p?.precoVenda||0, precoMin: p?.precoMin||0, sku: p?.sku||'', skuEditado: !!p?.sku};
   pf.campos = camposDaCategoria(pf.catId);
   desenharProdForm();
 }
@@ -1626,7 +1758,13 @@ function nomeAuto(){
   const cat = pf.catId==='__nova__' ? pf.novaCatNome.trim() : (tipoPorId(pf.catId)?.nome||'');
   return [cat, ...pf.campos.map(c=>pf.valores[c]).filter(Boolean)].join(' ').replace(/\s+/g,' ').trim();
 }
-function pfNome(){ pfLer(); if(!pf.nomeEditado){ pf.nome = nomeAuto(); const el=$('pfNome'); if(el) el.value = pf.nome; } }
+function pfNome(){ pfLer(); if(!pf.nomeEditado){ pf.nome = nomeAuto(); const el=$('pfNome'); if(el) el.value = pf.nome; } pfSkuAuto(); }
+function pfSkuBase(){
+  const cat = pf.catId==='__nova__' ? pf.novaCatNome.trim() : (tipoPorId(pf.catId)?.nome||'');
+  const atrs = {}; pf.campos.forEach(c=>{ if(pf.valores[c]) atrs[c] = pf.valores[c]; });
+  return skuBase({categoria:cat, categoriaId: pf.catId, atrs});
+}
+function pfSkuAuto(){ if(pf.skuEditado) return; pf.sku = skuUnico(pfSkuBase(), pf.id); const el=$('pfSku'); if(el) el.value = pf.sku; }
 function desenharProdForm(){
   const nova = pf.catId==='__nova__';
   const html = `${cab(pf.id?'Editar produto':'Novo produto', pf.camada)}
@@ -1642,6 +1780,9 @@ function desenharProdForm(){
     <div class="row" style="margin-top:14px">
       <div class="field"><label>Venda esperada / peça (R$)</label><input id="pfAlvo" inputmode="decimal" placeholder="Opcional" value="${pf.precoVenda?n2(pf.precoVenda):''}" oninput="pf.precoVenda=num(this.value)"></div>
       <div class="field"><label>Mínimo aceitável / peça (R$)</label><input id="pfMin" inputmode="decimal" placeholder="Opcional" value="${pf.precoMin?n2(pf.precoMin):''}" oninput="pf.precoMin=num(this.value)"></div></div>
+    <div class="field"><label>SKU</label>
+      <div style="display:flex;gap:8px"><input id="pfSku" class="mono" value="${esc(pf.sku)}" oninput="pf.skuEditado=true;pf.sku=this.value" autocomplete="off"><button type="button" class="btn sm" onclick="copiarTexto($('pfSku').value)">Copiar</button></div>
+      <div class="hint">${pf.id&&produtoPorId(pf.id)?.sku ? 'Use este código no campo SKU dos anúncios. Se mudar aqui, atualize também nas plataformas.' : 'Gerado automaticamente pelos campos. Use no campo SKU dos anúncios.'}</div></div>
     <div class="field"><label>Nome do produto</label>
       <input id="pfNome" value="${esc(pf.nome)}" oninput="pf.nomeEditado=true;pf.nome=this.value">
       <div class="hint">Montado automaticamente pelos campos${pf.nomeEditado?' — editado à mão. <a href="#" style="color:var(--blue-bright)" onclick="pf.nomeEditado=false;pfNome();return false">voltar ao automático</a>':''}.</div></div>
@@ -1682,12 +1823,17 @@ async function pfSalvar(continuar){
   const precoVenda = r2(pf.precoVenda||0), precoMin = r2(pf.precoMin||0);
   if(precoVenda<0 || precoMin<0) return toast('Preço inválido.');
   if(precoVenda>0 && precoMin>precoVenda) return toast('O mínimo não pode ser maior que a venda esperada.');
+  let sku = skuLimpoLivre(pf.skuEditado ? pf.sku : '');
+  if(pf.skuEditado){
+    if(!sku) return toast('Informe o SKU (ou apague para gerar automático).');
+    if(produtos.some(p=>p.id!==pf.id && (p.sku||'').toUpperCase()===sku)) return toast('Esse SKU já é de outro produto.');
+  } else sku = skuUnico(pfSkuBase(), pf.id);
   const b = db.batch();
   const catRef = criar ? db.collection('categorias').doc() : db.collection('categorias').doc(pf.catId);
   if(criar) b.set(catRef, {nome:catNome, campos:pf.campos, obrigatorios:cat?.obrigatorios||[], opcoes:cat?.opcoes||{}});
   else if(JSON.stringify(cat.campos||[])!==JSON.stringify(pf.campos)) b.update(catRef, {campos:pf.campos});
   const prodRef = pf.id ? db.collection('produtos').doc(pf.id) : db.collection('produtos').doc();
-  b.set(prodRef, {nome, categoriaId:catRef.id, categoria:catNome, atrs, precoVenda, precoMin});
+  b.set(prodRef, {nome, categoriaId:catRef.id, categoria:catNome, atrs, precoVenda, precoMin, sku});
   ['pfOutro','pfSalvarBtn'].forEach(i=>{ if($(i)) $(i).disabled=true; });
   try{ await b.commit(); }
   catch(e){ console.error(e); toast('Erro ao salvar.'); ['pfOutro','pfSalvarBtn'].forEach(i=>{ if($(i)) $(i).disabled=false; }); return; }
@@ -1695,7 +1841,7 @@ async function pfSalvar(continuar){
   if(pf.onSave) pf.onSave(nome);
   if(continuar){
     // mantém categoria e valores: para a próxima variação, só troque o que muda
-    pf = {...pf, id:null, catId:catRef.id, novaCatNome:'', nomeEditado:false};
+    pf = {...pf, id:null, catId:catRef.id, novaCatNome:'', nomeEditado:false, sku:'', skuEditado:false};
     desenharProdForm(); toast(`"${nome}" salvo. Cadastre o próximo.`);
   } else {
     (pf.camada===2 ? fecharModal2 : fecharModal)(); toast('Produto salvo.');
@@ -1736,7 +1882,7 @@ function passaFiltro(k, produtoId){
 function renderCatalogo(){
   $('filtrosCatalogo').innerHTML = filtroHTML('catalogo');
   const q = $('buscaCat').value.trim().toLowerCase();
-  const lista = produtos.filter(p=>passaFiltro('catalogo', p.id)).filter(p=>!q || [p.nome, p.categoria, ...Object.values(p.atrs||{})].join(' ').toLowerCase().includes(q));
+  const lista = produtos.filter(p=>passaFiltro('catalogo', p.id)).filter(p=>!q || [p.nome, p.categoria, p.sku, ...Object.values(p.atrs||{})].join(' ').toLowerCase().includes(q));
   $('listaCatalogo').innerHTML = !produtos.length
     ? `<div class="empty">Catálogo vazio.<br>Toque em <b>+ Produto</b> para cadastrar o primeiro.</div>`
     : !lista.length ? `<div class="empty">Nenhum produto com esses filtros.</div>`
@@ -1745,7 +1891,7 @@ function renderCatalogo(){
       const vend = pecas.filter(x=>x.produtoId===p.id && x.status==='vendida').length;
       return `<div class="pc" onclick="abrirProdutoForm('${p.id}')"><div class="b">
           <div class="nm">${esc(p.nome)}</div>
-          <div class="atrs"><span class="chip" style="color:var(--text)">${esc(p.categoria||'—')}</span>${Object.entries(p.atrs||{}).map(([c,v])=>`<span class="chip">${esc(c)}: ${esc(v)}</span>`).join('')}</div>
+          <div class="atrs">${p.sku?`<span class="chip mono" style="color:var(--blue-bright)">${esc(p.sku)}</span>`:''}<span class="chip" style="color:var(--text)">${esc(p.categoria||'—')}</span>${Object.entries(p.atrs||{}).map(([c,v])=>`<span class="chip">${esc(c)}: ${esc(v)}</span>`).join('')}</div>
         </div><div class="r"><div class="num">${est}</div><div class="meta">em estoque${vend?` · ${vend} vend.`:''}</div>${p.precoVenda||p.precoMin?`<div class="meta num">${p.precoVenda?money(p.precoVenda):'—'}${p.precoMin?` · mín ${money(p.precoMin)}`:''}</div>`:''}</div></div>`;
     }).join('');
   $('cfgCategorias').innerHTML = !categorias.length ? `<div class="muted" style="font-size:14px">As categorias são criadas ao cadastrar o primeiro produto de cada tipo.</div>`

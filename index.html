@@ -15,7 +15,8 @@
   legado.html, intocado.
 
   Coleções no Firestore:
-    produtos    { nome, categoria }
+    categorias  { nome, campos[] }            ex.: Memória → [Marca, Tipo, Capacidade, Frequência, Modelo]
+    produtos    { nome, categoriaId, categoria, atrs{campo:valor} }
     pecas       { codigo, produtoId, compraId, fornecedor, custo, dataCompra,
                   status, teste{resultado,obs,data}, anuncio{plataformas[],preco,data},
                   vendaId, destino{tipo,valorRecuperado,data,obs}, obs,
@@ -170,6 +171,15 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--panel-2)}
 .seg button.active{background:var(--panel-2);color:var(--text)}
 .bar{height:6px;background:var(--panel-2);border-radius:3px;overflow:hidden;margin-top:4px}
 .bar i{display:block;height:100%;background:var(--blue)}
+.filtros{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.filtros select{flex:1 1 150px;width:auto;font-size:14px;padding:8px 10px}
+.filtros select.on{border-color:var(--blue);color:var(--blue-bright)}
+.atrs{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+.atrs .chip{font-size:10.5px;color:var(--text-dim)}
+.campo-row{display:flex;gap:6px;margin-bottom:6px;align-items:center}
+.campo-row input{flex:1}
+.campo-row button{flex:0 0 auto}
+#mb2{z-index:55}
 .notice{border:1px dashed var(--line);border-radius:10px;padding:10px 12px;font-size:13px;color:var(--text-dim);margin-bottom:12px}
 
 /* ---------- modal ---------- */
@@ -230,6 +240,7 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--panel-2)}
     <div class="sp"></div>
     <nav class="tabs" id="tabs">
       <button data-v="estoque" class="active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7l9-4 9 4-9 4-9-4z"/><path d="M3 7v10l9 4 9-4V7"/><path d="M12 11v10"/></svg>Estoque</button>
+      <button data-v="catalogo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/></svg>Catálogo</button>
       <button data-v="vendas"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19h16"/><path d="M6 15l4-4 3 3 5-6"/></svg>Vendas</button>
       <button data-v="insights"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/></svg>Insights</button>
       <button data-v="config"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Ajustes</button>
@@ -245,7 +256,20 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--panel-2)}
       <div class="toolbar">
         <input id="busca" type="search" placeholder="Buscar produto, código ou fornecedor" oninput="renderEstoque()">
       </div>
+      <div class="filtros" id="filtrosEstoque"></div>
       <div class="list" id="listaPecas"></div>
+    </section>
+
+    <!-- CATÁLOGO -->
+    <section class="view" id="v-catalogo">
+      <div class="toolbar">
+        <input id="buscaCat" type="search" placeholder="Buscar no catálogo" oninput="renderCatalogo()">
+        <button class="btn primary" onclick="abrirProdutoForm()">+ Produto</button>
+      </div>
+      <div class="filtros" id="filtrosCatalogo"></div>
+      <div class="list" id="listaCatalogo"></div>
+      <h2>Categorias e campos</h2>
+      <div class="panel" id="cfgCategorias"></div>
     </section>
 
     <!-- VENDAS -->
@@ -270,8 +294,12 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--panel-2)}
     <section class="view" id="v-config">
       <h2>Plataformas de venda</h2>
       <div class="panel" id="cfgPlataformas"></div>
-      <h2>Produtos</h2>
-      <div class="panel" id="cfgProdutos"></div>
+      <h2>Zona de risco</h2>
+      <div class="panel" style="border-color:#4a2a28">
+        <div style="font-size:14px;margin-bottom:10px">Apaga <b>todo</b> o catálogo, as peças, compras e vendas, e reinicia os códigos em UP-0001. Não pode ser desfeito. O painel antigo (legado.html) não é afetado.</div>
+        <div class="checks" style="margin-bottom:10px"><label><input type="checkbox" id="zerarPlat">Apagar também as plataformas de venda</label></div>
+        <button class="btn danger" id="btnZerar" onclick="zerarTudo()">Zerar todos os dados</button>
+      </div>
       <h2>Painel antigo</h2>
       <div class="panel" style="font-size:14px">Os dados do sistema anterior continuam guardados, sem alteração, em <a href="legado.html" style="color:var(--blue-bright)">legado.html</a>.</div>
     </section>
@@ -289,6 +317,7 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--panel-2)}
 </div>
 
 <div class="mb" id="mb" onclick="if(event.target===this)fecharModal()"><div class="modal" id="modal"></div></div>
+<div class="mb" id="mb2" onclick="if(event.target===this)fecharModal2()"><div class="modal" id="modal2"></div></div>
 <div id="toast"></div>
 
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
@@ -357,7 +386,7 @@ function ratear(total, pesos){
 // =====================================================================
 // ESTADO (alimentado em tempo real pelo Firestore)
 // =====================================================================
-let produtos = [], pecas = [], vendas = [], plataformas = [], configApp = {};
+let categorias = [], produtos = [], pecas = [], vendas = [], plataformas = [], configApp = {};
 let unsubs = [];
 let filtroStatus = 'estoque';
 let selecao = new Set();
@@ -396,7 +425,7 @@ auth.onAuthStateChanged(user=>{
     $('userLbl').textContent = user.email;
     ligar();
   } else {
-    produtos=[]; pecas=[]; vendas=[]; plataformas=[]; configApp={}; selecao.clear();
+    categorias=[]; produtos=[]; pecas=[]; vendas=[]; plataformas=[]; configApp={}; selecao.clear();
     $('app').style.display='none'; $('login').style.display='flex';
   }
 });
@@ -406,7 +435,8 @@ function ligar(){
     snap => { set(snap.docs.map(d=>({id:d.id, ...d.data()}))); render(); },
     err => { console.error(col, err); if(auth.currentUser) toast('Erro ao carregar '+col+'.'); }
   ));
-  ouvir('produtos', v=>produtos=v.sort((a,b)=>a.nome.localeCompare(b.nome)));
+  ouvir('categorias', v=>categorias=v.sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR')));
+  ouvir('produtos', v=>produtos=v.sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR',{numeric:true})));
   ouvir('pecas', v=>pecas=v);
   ouvir('vendas', v=>vendas=v);
   ouvir('plataformas', v=>{ plataformas=v.sort((a,b)=>a.nome.localeCompare(b.nome)); iniciarPlataformas(); });
@@ -443,7 +473,7 @@ document.querySelectorAll('#periodo button').forEach(b=>b.addEventListener('clic
   periodoDias = Number(b.dataset.d); renderInsights();
 }));
 
-function render(){ renderEstoque(); renderVendas(); renderInsights(); renderConfig(); }
+function render(){ renderEstoque(); renderCatalogo(); renderVendas(); renderInsights(); renderConfig(); }
 
 // =====================================================================
 // ESTOQUE
@@ -457,7 +487,7 @@ function renderEstoque(){
     ['encerrada','Devolvidas / descartadas', p=>p.status==='devolvida'||p.status==='descartada', 'var(--st-encerrada)'],
   ];
   $('stages').innerHTML = grupos.map(([k,lb,fn,cor])=>{
-    const ps = pecas.filter(fn);
+    const ps = pecas.filter(fn).filter(p=>passaFiltro('estoque', p.produtoId));
     const custo = ps.reduce((s,p)=>s+(p.custo||0),0);
     return `<button class="stage ${filtroStatus===k?'active':''}" onclick="filtroStatus='${k}';limparSelecao();renderEstoque()">
       <div class="lb"><span class="dot" style="background:${cor}"></span>${esc(lb)}</div>
@@ -468,7 +498,12 @@ function renderEstoque(){
 
   const fn = grupos.find(g=>g[0]===filtroStatus)[2];
   const q = $('busca').value.trim().toLowerCase();
-  let lista = pecas.filter(fn).filter(p=>!q || [nomeProduto(p.produtoId), p.codigo, p.fornecedor, produtoPorId(p.produtoId)?.categoria].join(' ').toLowerCase().includes(q));
+  $('filtrosEstoque').innerHTML = filtroHTML('estoque');
+  let lista = pecas.filter(fn).filter(p=>passaFiltro('estoque', p.produtoId)).filter(p=>{
+    if(!q) return true;
+    const pr = produtoPorId(p.produtoId);
+    return [nomeProduto(p.produtoId), p.codigo, p.fornecedor, pr?.categoria, ...Object.values(pr?.atrs||{})].join(' ').toLowerCase().includes(q);
+  });
   // em estoque: mais antigas primeiro (o que está parado aparece no topo); histórico: mais recentes primeiro
   const historico = filtroStatus==='vendida'||filtroStatus==='encerrada';
   lista.sort((a,b)=> historico ? (b.dataCompra||'').localeCompare(a.dataCompra||'') : (a.dataCompra||'').localeCompare(b.dataCompra||''));
@@ -518,8 +553,11 @@ function renderSelbar(){
 // =====================================================================
 function abrirModal(html){ $('modal').innerHTML = html; $('mb').classList.add('show'); }
 function fecharModal(){ $('mb').classList.remove('show'); $('modal').innerHTML=''; }
-document.addEventListener('keydown', e=>{ if(e.key==='Escape') fecharModal(); });
-const cab = t => `<h3>${t}<button class="x" onclick="fecharModal()" aria-label="Fechar">×</button></h3>`;
+// 2ª camada: usada para cadastrar um produto sem fechar a compra em andamento
+function abrirModal2(html){ $('modal2').innerHTML = html; $('mb2').classList.add('show'); }
+function fecharModal2(){ $('mb2').classList.remove('show'); $('modal2').innerHTML=''; }
+document.addEventListener('keydown', e=>{ if(e.key==='Escape') ($('mb2').classList.contains('show') ? fecharModal2() : fecharModal()); });
+const cab = (t, camada=1) => `<h3>${t}<button class="x" onclick="${camada===2?'fecharModal2()':'fecharModal()'}" aria-label="Fechar">×</button></h3>`;
 
 // =====================================================================
 // COMPRA (peça única ou lote, podendo misturar produtos)
@@ -546,12 +584,12 @@ function abrirCompra(){
 function addLinhaCompra(){
   const d = document.createElement('div'); d.className='ln';
   d.innerHTML = `<button class="rm" onclick="this.parentElement.remove();resumoCompra()" aria-label="Remover">×</button>
-    <div class="field"><label>Produto</label><input class="lProd" list="dlProdutos" placeholder="Ex.: Memória 16GB DDR4 ECC" oninput="resumoCompra()"></div>
+    <div class="field"><label>Produto</label><input class="lProd" list="dlProdutos" placeholder="Digite para buscar no catálogo" oninput="resumoCompra()"></div>
     <div class="row">
       <div class="field" style="flex:0 0 90px"><label>Qtd</label><input class="lQtd" inputmode="numeric" value="1" oninput="resumoCompra()"></div>
       <div class="field"><label>Valor pago (total da linha)</label><input class="lValor" inputmode="decimal" placeholder="0,00" oninput="resumoCompra()"></div>
     </div>
-    <div class="field lCatW" style="display:none"><label>Categoria do produto novo</label><input class="lCat" placeholder="Ex.: Memória, Placa-mãe, Processador"></div>`;
+    <div class="lNovo notice" style="display:none;margin:0">Não está no catálogo. <button class="btn sm" style="margin-left:6px" onclick="cadastrarDaCompra(this)">Cadastrar produto</button></div>`;
   $('cLinhas').appendChild(d); resumoCompra();
   d.querySelector('.lProd').focus();
 }
@@ -560,18 +598,22 @@ function lerLinhasCompra(){
     el, nome: el.querySelector('.lProd').value.trim(),
     qtd: Math.floor(num(el.querySelector('.lQtd').value)),
     valor: num(el.querySelector('.lValor').value),
-    categoria: el.querySelector('.lCat').value.trim(),
   }));
 }
 function resumoCompra(){
   const ls = lerLinhasCompra(), frete = num($('cFrete')?.value);
-  ls.forEach(l=>{ const novo = l.nome && !produtos.some(p=>p.nome.toLowerCase()===l.nome.toLowerCase()); l.el.querySelector('.lCatW').style.display = novo?'block':'none'; });
+  ls.forEach(l=>{ const novo = l.nome && !produtos.some(p=>p.nome.toLowerCase()===l.nome.toLowerCase()); l.el.querySelector('.lNovo').style.display = novo?'block':'none'; });
   const qtd = ls.reduce((s,l)=>s+(l.qtd>0?l.qtd:0),0), val = ls.reduce((s,l)=>s+l.valor,0);
   $('cResumo').innerHTML = `<div><span>Peças</span><span class="num">${qtd}</span></div>
     <div><span>Produtos</span><span class="num">${money(val)}</span></div>
     <div><span>Frete / extras</span><span class="num">${money(frete)}</span></div>
     <div class="tot"><span>Total da compra</span><span class="num">${money(val+frete)}</span></div>
     ${ls.length===1 && qtd>0 ? `<div class="muted"><span>Custo por peça</span><span class="num">${money((val+frete)/qtd)}</span></div>` : ''}`;
+}
+// Abre o cadastro de produto por cima da compra; ao salvar, preenche a linha
+function cadastrarDaCompra(btn){
+  const input = btn.closest('.ln').querySelector('.lProd');
+  abrirProdutoForm(null, {camada:2, onSave: nome => { input.value = nome; $('dlProdutos').innerHTML = produtos.map(p=>`<option value="${esc(p.nome)}">`).join(''); resumoCompra(); }});
 }
 async function salvarCompra(){
   const ls = lerLinhasCompra().filter(l=>l.nome||l.valor);
@@ -587,15 +629,12 @@ async function salvarCompra(){
   // custo por peça: valor da linha / qtd + parte do frete proporcional ao valor
   const fretes = ratear(frete, ls.map(l=>l.valor));
   const totalPecas = ls.reduce((s,l)=>s+l.qtd,0);
-  // resolve os produtos ANTES da transação: nomes já existentes usam o id
-  // atual; nomes novos ganham um id fixo aqui (se a transação repetir, o
-  // mesmo id é reaproveitado e o produto não duplica nem se perde)
-  const novos = {};
-  ls.forEach(l=>{
-    const k = l.nome.toLowerCase();
-    const ex = produtos.find(p=>p.nome.toLowerCase()===k);
-    l.produtoId = ex ? ex.id : (novos[k] ||= {id: db.collection('produtos').doc().id, nome:l.nome, categoria:l.categoria||''}).id;
-  });
+  // todo produto da compra precisa existir no catálogo
+  for(const l of ls){
+    const ex = produtos.find(p=>p.nome.toLowerCase()===l.nome.toLowerCase());
+    if(!ex) return toast(`"${l.nome}" não está no catálogo — toque em "Cadastrar produto".`);
+    l.produtoId = ex.id;
+  }
   $('cSalvar').disabled = true;
   try{
     await db.runTransaction(async tx=>{
@@ -614,7 +653,6 @@ async function salvarCompra(){
         }
         linhas.push({produtoId, qtd:l.qtd, valor:l.valor});
       });
-      Object.values(novos).forEach(n=>tx.set(db.collection('produtos').doc(n.id), {nome:n.nome, categoria:n.categoria}));
       tx.set(compraRef, {data, fornecedor, frete, total:r2(ls.reduce((s,l)=>s+l.valor,0)+frete), linhas, pecaIds, obs});
       tx.set(cfgRef, {proximoCodigo:cod}, {merge:true});
     });
@@ -1054,10 +1092,6 @@ function renderConfig(){
       <td class="r"><button class="btn sm" onclick="abrirPlataforma('${p.id}')">editar</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Nenhuma plataforma.</div>')
     + `<div class="actions"><button class="btn sm" onclick="abrirPlataforma()">+ Adicionar plataforma</button></div>
     <div class="hint">A taxa padrão (% sobre a venda) vem sugerida na hora de vender e pode ser ajustada em cada venda.</div>`;
-  $('cfgProdutos').innerHTML = produtos.length ? `<div class="tw"><table><thead><tr><th>Produto</th><th>Categoria</th><th class="r">Peças</th><th></th></tr></thead><tbody>
-    ${produtos.map(p=>`<tr><td>${esc(p.nome)}</td><td class="muted">${esc(p.categoria||'—')}</td><td class="r num">${pecas.filter(x=>x.produtoId===p.id).length}</td>
-      <td class="r"><button class="btn sm" onclick="abrirProduto('${p.id}')">editar</button></td></tr>`).join('')}</tbody></table></div>`
-    : '<div class="empty">Os produtos são criados automaticamente ao registrar uma compra.</div>';
 }
 function abrirPlataforma(id){
   const p = id ? plataformas.find(x=>x.id===id) : {nome:'', taxaPct:0, ativa:true};
@@ -1079,22 +1113,244 @@ async function excluirPlataforma(id){
   if(!confirm('Excluir esta plataforma? As vendas antigas continuam com o nome registrado.')) return;
   try{ await db.collection('plataformas').doc(id).delete(); fecharModal(); toast('Plataforma excluída.'); } catch(e){ console.error(e); toast('Erro ao excluir.'); }
 }
-function abrirProduto(id){
-  const p = produtoPorId(id);
-  abrirModal(`${cab('Editar produto')}
-    <div class="field"><label>Nome</label><input id="prNome" value="${esc(p.nome)}"></div>
-    <div class="field"><label>Categoria</label><input id="prCat" value="${esc(p.categoria||'')}"></div>
-    <div class="hint" style="margin-bottom:8px">Renomear não afeta o histórico: as peças e vendas ficam ligadas ao produto, não ao nome.</div>
-    <div class="actions">${pecas.some(x=>x.produtoId===id)?'':`<button class="btn danger" onclick="excluirProduto('${id}')">Excluir</button>`}<button class="btn primary" onclick="salvarProduto('${id}')">Salvar</button></div>`);
-}
-async function salvarProduto(id){
-  const nome = $('prNome').value.trim(); if(!nome) return toast('Informe o nome.');
-  if(produtos.some(p=>p.id!==id && p.nome.toLowerCase()===nome.toLowerCase())) return toast('Já existe um produto com esse nome.');
-  try{ await db.collection('produtos').doc(id).update({nome, categoria:$('prCat').value.trim()}); fecharModal(); toast('Produto salvo.'); } catch(e){ console.error(e); toast('Erro ao salvar.'); }
-}
 async function excluirProduto(id){
   if(!confirm('Excluir este produto?')) return;
   try{ await db.collection('produtos').doc(id).delete(); fecharModal(); toast('Produto excluído.'); } catch(e){ console.error(e); toast('Erro ao excluir.'); }
+}
+
+// =====================================================================
+// CATÁLOGO — categorias com campos próprios; os valores de cada campo
+// (marcas, capacidades, frequências...) não são uma lista fixa: são
+// todos os valores que você já usou. Escolha "Outro…" para digitar um
+// novo, e ele passa a aparecer nas opções e nos filtros dali em diante.
+// =====================================================================
+const CAMPOS_PADRAO = ['Marca','Tipo','Modelo'];
+const ordenarValores = a => a.sort((x,y)=>String(x).localeCompare(String(y),'pt-BR',{numeric:true}));
+// valores já usados em um campo (pelo nome do campo, em todas as categorias —
+// assim "Marca: Samsung" cadastrada em Memória já aparece em SSD)
+const valoresCampo = campo => ordenarValores([...new Set(produtos.map(p=>p.atrs?.[campo]).filter(Boolean))]);
+
+// Um campo "select que cresce": opções já usadas + "Outro…" (texto livre).
+// Sem nenhum valor ainda, mostra direto o campo de texto.
+function campoSelect(id, campo, valor){
+  const ops = valoresCampo(campo);
+  const outro = !ops.length || (valor && !ops.includes(valor));
+  return `<div class="field"><label>${esc(campo)}</label>
+    ${ops.length ? `<select id="${id}" onchange="campoMudou('${id}')">
+      <option value="">—</option>${ops.map(o=>`<option ${o===valor?'selected':''} value="${esc(o)}">${esc(o)}</option>`).join('')}
+      <option value="__outro__" ${outro?'selected':''}>Outro…</option></select>` : ''}
+    <input id="${id}-o" placeholder="${ops.length?'Digite o novo valor':'Digite o primeiro valor'}" value="${outro?esc(valor):''}" style="${outro?'':'display:none;'}${ops.length?'margin-top:6px':''}" oninput="pfNome()" autocomplete="off"></div>`;
+}
+function campoMudou(id){
+  const o = $(id).value==='__outro__'; $(id+'-o').style.display = o?'block':'none';
+  if(o) $(id+'-o').focus(); else $(id+'-o').value='';
+  pfNome();
+}
+function valorCampo(id){ const sel=$(id), inp=$(id+'-o'); if(!sel || sel.value==='__outro__') return (inp?.value||'').trim(); return sel.value; }
+
+// ---------- formulário de produto ----------
+let pf = null, ultimaCategoria = '';
+function abrirProdutoForm(id, opts={}){
+  const p = id ? produtoPorId(id) : null;
+  const catId = p?.categoriaId || ultimaCategoria || categorias[0]?.id || '__nova__';
+  pf = {camada: opts.camada||1, id: id||null, onSave: opts.onSave||null, nomeEditado: !!p, nome: p?.nome||'',
+        catId: categorias.some(c=>c.id===catId) ? catId : '__nova__', novaCatNome:'', valores: {...(p?.atrs||{})}};
+  pf.campos = camposDaCategoria(pf.catId);
+  desenharProdForm();
+}
+const camposDaCategoria = id => [...(categorias.find(c=>c.id===id)?.campos || CAMPOS_PADRAO)];
+function pfLer(){ if(!pf) return; pf.campos.forEach((c,i)=>{ if($('pfc'+i) || $('pfc'+i+'-o')) pf.valores[c] = valorCampo('pfc'+i); }); }
+function nomeAuto(){
+  const cat = pf.catId==='__nova__' ? pf.novaCatNome.trim() : (categorias.find(c=>c.id===pf.catId)?.nome||'');
+  return [cat, ...pf.campos.map(c=>pf.valores[c]).filter(Boolean)].join(' ').replace(/\s+/g,' ').trim();
+}
+function pfNome(){ pfLer(); if(!pf.nomeEditado){ pf.nome = nomeAuto(); const el=$('pfNome'); if(el) el.value = pf.nome; } }
+function desenharProdForm(){
+  const nova = pf.catId==='__nova__';
+  const html = `${cab(pf.id?'Editar produto':'Novo produto', pf.camada)}
+    <div class="field"><label>Categoria</label>
+      <select id="pfCat" onchange="pfLer();pf.catId=this.value;pf.campos=camposDaCategoria(this.value);desenharProdForm()">
+        ${categorias.map(c=>`<option value="${c.id}" ${c.id===pf.catId?'selected':''}>${esc(c.nome)}</option>`).join('')}
+        <option value="__nova__" ${nova?'selected':''}>+ Nova categoria…</option></select>
+      ${nova?`<input id="pfCatNome" style="margin-top:6px" placeholder="Ex.: Memória, Processador, SSD, Servidor" value="${esc(pf.novaCatNome)}" oninput="pf.novaCatNome=this.value;pfNome()">
+        <div class="hint">Campos iniciais: ${CAMPOS_PADRAO.join(', ')}. Adicione outros abaixo (ex.: Capacidade, Frequência).</div>`:''}
+    </div>
+    ${pf.campos.map((c,i)=>campoSelect('pfc'+i, c, pf.valores[c]||'')).join('')}
+    <button class="btn sm" onclick="pfAddCampo()">+ Campo nesta categoria</button>
+    <div class="field" style="margin-top:14px"><label>Nome do produto</label>
+      <input id="pfNome" value="${esc(pf.nome)}" oninput="pf.nomeEditado=true;pf.nome=this.value">
+      <div class="hint">Montado automaticamente pelos campos${pf.nomeEditado?' — editado à mão. <a href="#" style="color:var(--blue-bright)" onclick="pf.nomeEditado=false;pfNome();return false">voltar ao automático</a>':''}.</div></div>
+    <div class="actions">
+      ${pf.id && !pecas.some(x=>x.produtoId===pf.id) ? `<button class="btn danger" onclick="excluirProduto('${pf.id}')">Excluir</button>` : ''}
+      ${pf.id ? '' : `<button class="btn" id="pfOutro" onclick="pfSalvar(true)">Salvar e cadastrar outro</button>`}
+      <button class="btn primary" id="pfSalvarBtn" onclick="pfSalvar(false)">Salvar</button>
+    </div>`;
+  (pf.camada===2 ? abrirModal2 : abrirModal)(html);
+  pfNome();
+}
+function pfAddCampo(){
+  pfLer();
+  const nome = (prompt('Nome do novo campo (ex.: Capacidade, Frequência, Tecnologia):')||'').trim();
+  if(!nome) return;
+  if(pf.campos.some(c=>c.toLowerCase()===nome.toLowerCase())) return toast('Esse campo já existe.');
+  // entra antes de "Modelo" (se ele for o último), para o nome sair na ordem natural:
+  // "Memória Samsung Servidor 16GB 2666 M393A2K40CB2"
+  const i = pf.campos[pf.campos.length-1]?.toLowerCase()==='modelo' ? pf.campos.length-1 : pf.campos.length;
+  pf.campos.splice(i, 0, nome); desenharProdForm();
+  setTimeout(()=>{ ($('pfc'+i)||$('pfc'+i+'-o'))?.focus(); }, 0);
+}
+async function pfSalvar(continuar){
+  pfLer(); pfNome();
+  const nova = pf.catId==='__nova__';
+  const cat = nova ? null : categorias.find(c=>c.id===pf.catId);
+  const catNome = nova ? pf.novaCatNome.trim() : cat?.nome;
+  if(!catNome) return toast('Informe a categoria.');
+  if(nova && categorias.some(c=>c.nome.toLowerCase()===catNome.toLowerCase())) return toast('Essa categoria já existe — selecione na lista.');
+  const atrs = {}; pf.campos.forEach(c=>{ if(pf.valores[c]) atrs[c] = pf.valores[c]; });
+  if(!Object.keys(atrs).length) return toast('Preencha pelo menos um campo.');
+  const nome = (pf.nome||'').trim().replace(/\s+/g,' ');
+  if(!nome) return toast('Informe o nome do produto.');
+  if(produtos.some(p=>p.id!==pf.id && p.nome.toLowerCase()===nome.toLowerCase())) return toast('Já existe um produto com esse nome no catálogo.');
+  const b = db.batch();
+  const catRef = nova ? db.collection('categorias').doc() : db.collection('categorias').doc(pf.catId);
+  if(nova) b.set(catRef, {nome:catNome, campos:pf.campos});
+  else if(JSON.stringify(cat.campos||[])!==JSON.stringify(pf.campos)) b.update(catRef, {campos:pf.campos});
+  const prodRef = pf.id ? db.collection('produtos').doc(pf.id) : db.collection('produtos').doc();
+  b.set(prodRef, {nome, categoriaId:catRef.id, categoria:catNome, atrs});
+  ['pfOutro','pfSalvarBtn'].forEach(i=>{ if($(i)) $(i).disabled=true; });
+  try{ await b.commit(); }
+  catch(e){ console.error(e); toast('Erro ao salvar.'); ['pfOutro','pfSalvarBtn'].forEach(i=>{ if($(i)) $(i).disabled=false; }); return; }
+  ultimaCategoria = catRef.id;
+  if(pf.onSave) pf.onSave(nome);
+  if(continuar){
+    // mantém categoria e valores: para a próxima variação, só troque o que muda
+    pf = {...pf, id:null, catId:catRef.id, novaCatNome:'', nomeEditado:false};
+    desenharProdForm(); toast(`"${nome}" salvo. Cadastre o próximo.`);
+  } else {
+    (pf.camada===2 ? fecharModal2 : fecharModal)(); toast('Produto salvo.');
+  }
+}
+async function excluirProduto(id){
+  if(pecas.some(x=>x.produtoId===id)) return toast('Este produto tem peças registradas — não pode ser excluído.');
+  if(!confirm('Excluir este produto do catálogo?')) return;
+  try{ await db.collection('produtos').doc(id).delete(); fecharModal(); toast('Produto excluído.'); } catch(e){ console.error(e); toast('Erro ao excluir.'); }
+}
+
+// ---------- filtros (categoria + campos), usados no Estoque e no Catálogo ----------
+const filtros = {estoque:{cat:'',atrs:{}}, catalogo:{cat:'',atrs:{}}};
+function filtroHTML(k){
+  const f = filtros[k];
+  if(f.cat && !categorias.some(c=>c.id===f.cat)){ f.cat=''; f.atrs={}; }
+  if(!categorias.length) return '';
+  const cat = categorias.find(c=>c.id===f.cat);
+  const prods = produtos.filter(p=>p.categoriaId===f.cat);
+  let h = `<select class="${f.cat?'on':''}" onchange="filtros.${k}.cat=this.value;filtros.${k}.atrs={};render()"><option value="">Todas as categorias</option>${categorias.map(c=>`<option value="${c.id}" ${c.id===f.cat?'selected':''}>${esc(c.nome)}</option>`).join('')}</select>`;
+  if(cat) h += (cat.campos||[]).map(c=>{
+    // só mostra opções que existem combinadas com os outros filtros já escolhidos
+    const outros = Object.entries(f.atrs).filter(([x,v])=>x!==c && v);
+    const vals = ordenarValores([...new Set(prods.filter(p=>outros.every(([x,v])=>p.atrs?.[x]===v)).map(p=>p.atrs?.[c]).filter(Boolean))]);
+    if(!vals.length && !f.atrs[c]) return '';
+    return `<select class="${f.atrs[c]?'on':''}" onchange="setFiltro('${k}',${esc(JSON.stringify(c))},this.value)"><option value="">${esc(c)}: todos</option>${vals.map(v=>`<option value="${esc(v)}" ${f.atrs[c]===v?'selected':''}>${esc(v)}</option>`).join('')}</select>`;
+  }).join('');
+  return h;
+}
+function setFiltro(k, campo, v){ filtros[k].atrs[campo] = v; render(); }
+function passaFiltro(k, produtoId){
+  const f = filtros[k]; if(!f.cat) return true;
+  const p = produtoPorId(produtoId); if(!p || p.categoriaId!==f.cat) return false;
+  return Object.entries(f.atrs).every(([c,v])=>!v || p.atrs?.[c]===v);
+}
+
+// ---------- aba Catálogo ----------
+function renderCatalogo(){
+  $('filtrosCatalogo').innerHTML = filtroHTML('catalogo');
+  const q = $('buscaCat').value.trim().toLowerCase();
+  const lista = produtos.filter(p=>passaFiltro('catalogo', p.id)).filter(p=>!q || [p.nome, p.categoria, ...Object.values(p.atrs||{})].join(' ').toLowerCase().includes(q));
+  $('listaCatalogo').innerHTML = !produtos.length
+    ? `<div class="empty">Catálogo vazio.<br>Toque em <b>+ Produto</b> para cadastrar o primeiro.</div>`
+    : !lista.length ? `<div class="empty">Nenhum produto com esses filtros.</div>`
+    : `<div class="muted" style="font-size:12px;margin-bottom:2px">${lista.length} produto(s)</div>` + lista.map(p=>{
+      const est = pecas.filter(x=>x.produtoId===p.id && EM_ESTOQUE.includes(x.status)).length;
+      const vend = pecas.filter(x=>x.produtoId===p.id && x.status==='vendida').length;
+      return `<div class="pc" onclick="abrirProdutoForm('${p.id}')"><div class="b">
+          <div class="nm">${esc(p.nome)}</div>
+          <div class="atrs"><span class="chip" style="color:var(--text)">${esc(p.categoria||'—')}</span>${Object.entries(p.atrs||{}).map(([c,v])=>`<span class="chip">${esc(c)}: ${esc(v)}</span>`).join('')}</div>
+        </div><div class="r"><div class="num">${est}</div><div class="meta">em estoque${vend?` · ${vend} vend.`:''}</div></div></div>`;
+    }).join('');
+  $('cfgCategorias').innerHTML = !categorias.length ? `<div class="muted" style="font-size:14px">As categorias são criadas ao cadastrar o primeiro produto de cada tipo.</div>`
+    : `<div class="tw"><table><thead><tr><th>Categoria</th><th>Campos</th><th class="r">Produtos</th><th></th></tr></thead><tbody>
+      ${categorias.map(c=>`<tr><td>${esc(c.nome)}</td><td class="muted" style="font-size:13px">${esc((c.campos||[]).join(' · '))}</td><td class="r num">${produtos.filter(p=>p.categoriaId===c.id).length}</td>
+        <td class="r"><button class="btn sm" onclick="abrirCategoria('${c.id}')">editar</button></td></tr>`).join('')}</tbody></table></div>`;
+}
+
+// ---------- editar categoria: renomear, adicionar, remover e reordenar campos ----------
+let catEd = null;
+function abrirCategoria(id){
+  const c = categorias.find(x=>x.id===id);
+  catEd = {id, nome:c.nome, campos:(c.campos||[]).map(n=>({orig:n, nome:n}))};
+  desenharCategoria();
+}
+function desenharCategoria(){
+  abrirModal(`${cab('Editar categoria')}
+    <div class="field"><label>Nome</label><input id="ceNome" value="${esc(catEd.nome)}" oninput="catEd.nome=this.value"></div>
+    <label>Campos (na ordem em que formam o nome do produto)</label>
+    ${catEd.campos.map((c,i)=>`<div class="campo-row">
+      <input value="${esc(c.nome)}" oninput="catEd.campos[${i}].nome=this.value">
+      <button class="btn sm" ${i===0?'disabled':''} onclick="catMover(${i},-1)" aria-label="Subir">↑</button>
+      <button class="btn sm" ${i===catEd.campos.length-1?'disabled':''} onclick="catMover(${i},1)" aria-label="Descer">↓</button>
+      <button class="btn sm danger" onclick="catEd.campos.splice(${i},1);desenharCategoria()" aria-label="Remover">×</button></div>`).join('')}
+    <button class="btn sm" onclick="catEd.campos.push({orig:null,nome:''});desenharCategoria()">+ Campo</button>
+    <div class="hint">Renomear um campo atualiza todos os produtos. Remover um campo apaga esse dado dos produtos desta categoria.</div>
+    <div class="actions">
+      ${produtos.some(p=>p.categoriaId===catEd.id)?'':`<button class="btn danger" onclick="excluirCategoria()">Excluir categoria</button>`}
+      <button class="btn primary" onclick="salvarCategoria()">Salvar</button></div>`);
+}
+function catMover(i,d){ const a=catEd.campos; [a[i],a[i+d]]=[a[i+d],a[i]]; desenharCategoria(); }
+async function salvarCategoria(){
+  const nome = catEd.nome.trim(); if(!nome) return toast('Informe o nome.');
+  if(categorias.some(c=>c.id!==catEd.id && c.nome.toLowerCase()===nome.toLowerCase())) return toast('Já existe uma categoria com esse nome.');
+  const campos = catEd.campos.map(c=>({...c, nome:c.nome.trim()})).filter(c=>c.nome);
+  if(new Set(campos.map(c=>c.nome.toLowerCase())).size!==campos.length) return toast('Há campos com nomes repetidos.');
+  const prods = produtos.filter(p=>p.categoriaId===catEd.id);
+  try{
+    // até ~450 produtos por lote (limite do Firestore é 500 operações)
+    const ops = [b=>b.update(db.collection('categorias').doc(catEd.id), {nome, campos:campos.map(c=>c.nome)})];
+    prods.forEach(p=>{
+      const atrs = {}; campos.forEach(c=>{ const v = c.orig ? p.atrs?.[c.orig] : ''; if(v) atrs[c.nome]=v; });
+      ops.push(b=>b.update(db.collection('produtos').doc(p.id), {atrs, categoria:nome}));
+    });
+    for(let i=0;i<ops.length;i+=450){ const b=db.batch(); ops.slice(i,i+450).forEach(f=>f(b)); await b.commit(); }
+    fecharModal(); toast('Categoria atualizada.');
+  }catch(e){ console.error(e); toast('Erro ao salvar.'); }
+}
+async function excluirCategoria(){
+  if(!confirm('Excluir esta categoria?')) return;
+  try{ await db.collection('categorias').doc(catEd.id).delete(); fecharModal(); toast('Categoria excluída.'); } catch(e){ console.error(e); toast('Erro ao excluir.'); }
+}
+
+// =====================================================================
+// ZERAR — apaga catálogo, peças, compras e vendas (e, opcionalmente, as
+// plataformas) e reinicia os códigos. Pede para digitar ZERAR.
+// =====================================================================
+async function zerarTudo(){
+  const comPlat = $('zerarPlat').checked;
+  const txt = prompt(`Isso apaga TODO o catálogo, peças, compras e vendas${comPlat?' e as plataformas':''}. Não pode ser desfeito.\n\nPara confirmar, digite ZERAR:`);
+  if(txt===null) return;
+  if(txt.trim()!=='ZERAR') return toast('Confirmação incorreta — nada foi apagado.');
+  const cols = ['vendas','compras','pecas','produtos','categorias', ...(comPlat?['plataformas']:[])];
+  $('btnZerar').disabled = true; toast('Apagando…');
+  try{
+    let total = 0;
+    for(const c of cols){
+      const snap = await db.collection(c).get();
+      for(let i=0;i<snap.docs.length;i+=450){ const b=db.batch(); snap.docs.slice(i,i+450).forEach(d=>b.delete(d.ref)); await b.commit(); }
+      total += snap.docs.length;
+    }
+    await db.collection('config').doc('app').set({proximoCodigo:1, ...(comPlat?{plataformasIniciadas:false}:{})}, {merge:true});
+    selecao.clear(); filtros.estoque={cat:'',atrs:{}}; filtros.catalogo={cat:'',atrs:{}}; ultimaCategoria='';
+    toast(`Pronto: ${total} registro(s) apagados. Catálogo em branco.`);
+  }catch(e){ console.error(e); toast('Erro ao zerar — parte dos dados pode ter sido apagada. Tente de novo.'); }
+  $('btnZerar').disabled = false;
 }
 </script>
 </body>

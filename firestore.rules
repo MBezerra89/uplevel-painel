@@ -26,6 +26,7 @@ service cloud.firestore {
     }
 
     // ---- Painel v2 (controle por peça) — tudo só admin ----
+    match /categorias/{id}  { allow read, write: if isAdmin(); }
     match /produtos/{id}    { allow read, write: if isAdmin(); }
     match /pecas/{id}       { allow read, write: if isAdmin(); }
     match /compras/{id}     { allow read, write: if isAdmin(); }

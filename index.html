@@ -128,6 +128,19 @@ h2 .tag{font-size:11px;font-weight:500;color:var(--text-dim);margin-left:6px}
 .pc .nm{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pc .meta{font-size:12px;color:var(--text-dim);margin-top:2px}
 .pc .r{text-align:right;flex:0 0 auto}
+.gq{flex:0 0 auto;min-width:46px;text-align:center;font-family:'IBM Plex Mono',monospace;font-weight:700;font-size:17px;color:var(--blue-bright);background:#0f2236;border-radius:8px;padding:6px 6px}
+.chev{flex:0 0 auto;color:var(--text-dim);transition:transform .15s;font-size:12px}
+.grupo.aberto>.pc .chev{transform:rotate(90deg)}
+.grupo.aberto>.pc{border-bottom-left-radius:0;border-bottom-right-radius:0;border-color:#34404f}
+.sub{border:1px solid #34404f;border-top:none;border-radius:0 0 10px 10px;background:#0e1218;padding:6px 10px 8px}
+.sub .subtop{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;color:var(--text-dim);padding:4px 2px 8px;border-bottom:1px solid var(--line);margin-bottom:4px}
+.sub .subtop input{width:64px;padding:5px 8px;font-size:14px}
+.sr{display:flex;align-items:center;gap:12px;padding:7px 4px;border-radius:6px;cursor:pointer;font-size:13.5px}
+.sr:hover{background:var(--panel-2)}
+.sr.sel{background:#0f1d30}
+.sr .ck{width:18px;height:18px;flex:0 0 auto;accent-color:var(--blue)}
+.sr .cod{flex:0 0 78px} .sr .sfab{flex:1;min-width:0;color:var(--text-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sr .num{flex:0 0 auto;text-align:right}
 .pc .r .num{font-weight:600}
 .chip{display:inline-flex;align-items:center;gap:5px;font-size:11px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);color:var(--text);white-space:nowrap}
 .selbar{position:fixed;left:0;right:0;bottom:0;z-index:25;background:var(--panel);border-top:1px solid var(--blue);padding:10px 16px calc(10px + env(safe-area-inset-bottom));display:none;align-items:center;gap:8px;flex-wrap:wrap}
@@ -182,11 +195,13 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--panel-2)}
 .campo-row button{flex:0 0 auto}
 #mb2{z-index:55}
 @media (min-width:761px){ .modal.wide{max-width:1000px} }
-.ln .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(108px,1fr));gap:0 8px}
-.ln .grid .fcod{grid-column:span 2}
+.ln .grid{display:flex;flex-wrap:wrap;gap:0 8px}
+.ln .grid>.field{min-width:0}
+.ln .grid2 .fcod input{width:100%}
+@media (max-width:760px){ .ln .grid>.field{flex:1 1 40%!important} }
 .ln input,.ln select{font-size:15px;padding:9px 9px}
-.ln .grid2{display:grid;grid-template-columns:90px auto minmax(140px,1fr) minmax(120px,1fr);gap:0 10px;align-items:end}
-@media (max-width:760px){ .ln .grid2{grid-template-columns:1fr 1fr} }
+.ln .grid2{display:grid;grid-template-columns:minmax(170px,1.3fr) 80px auto minmax(120px,1fr) minmax(110px,.8fr);gap:0 10px;align-items:end}
+@media (max-width:760px){ .ln .grid2{grid-template-columns:1fr 1fr} .ln .grid2 .fcod{grid-column:span 2} }
 .ln .field{margin-bottom:10px}
 .ln .lCalc{padding:10px 0;font-weight:600}
 .ln .lMatch{margin-top:-2px;min-height:16px}
@@ -530,29 +545,88 @@ function renderEstoque(){
   if(!lista.length){
     $('listaPecas').innerHTML = `<div class="empty">${pecas.length ? 'Nenhuma peça nesta etapa.' : 'Nenhuma peça cadastrada ainda.<br>Toque em <b>+ Compra</b> para registrar a primeira.'}</div>`;
   } else {
-    $('listaPecas').innerHTML = lista.map(p=>{
-      const d = dias(p.dataCompra);
-      const vendivel = VENDIVEIS.includes(p.status);
-      const alerta = EM_ESTOQUE.includes(p.status) && d>DIAS_PARADO;
-      const preco = p.anuncio?.preco ? ` · anunciada por ${money(p.anuncio.preco)}` : '';
-      return `<div class="pc ${selecao.has(p.id)?'sel':''}" onclick="abrirPeca('${p.id}')">
-        ${vendivel ? `<input type="checkbox" class="ck" ${selecao.has(p.id)?'checked':''} onclick="event.stopPropagation();toggleSel('${p.id}')" aria-label="Selecionar">` : ''}
-        <div class="b">
-          <div class="nm">${esc(nomeProduto(p.produtoId))}</div>
-          <div class="meta"><span class="mono">${esc(p.codigo)}</span>${p.codFabricante?` · <span class="mono">${esc(p.codFabricante)}</span>`:''} · ${statusChip(p.status)}${esc(preco)}</div>
-        </div>
-        <div class="r">
-          <div class="num">${money(p.custo)}</div>
-          <div class="meta ${alerta?'loss':''}">${p.status==='vendida'||p.status==='devolvida'||p.status==='descartada' ? dataBR(p.dataCompra) : d+' dia'+(d===1?'':'s')}</div>
-        </div>
-      </div>`;
+    // Agrupa peças do mesmo produto na mesma etapa: "10× Memória ..."
+    // Grupo de 1 peça aparece como linha simples.
+    const grupos = new Map();
+    lista.forEach(p=>{ const k = p.produtoId+'|'+p.status; if(!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(p); });
+    gruposVisiveis = {};
+    $('listaPecas').innerHTML = [...grupos.entries()].map(([k, ps])=>{
+      ps.sort((a,b)=>(a.codigo||'').localeCompare(b.codigo||''));
+      gruposVisiveis[k] = ps.map(p=>p.id);
+      return ps.length===1 ? linhaPeca(ps[0]) : linhaGrupo(k, ps);
     }).join('');
+    document.querySelectorAll('#listaPecas .ck[data-ind]').forEach(c=>c.indeterminate=true);
   }
   renderSelbar();
 }
 
+let gruposVisiveis = {}, gruposAbertos = new Set();
+const ehHistorico = s => s==='vendida'||s==='devolvida'||s==='descartada';
+function linhaPeca(p){
+  const d = dias(p.dataCompra), vendivel = VENDIVEIS.includes(p.status);
+  const alerta = EM_ESTOQUE.includes(p.status) && d>DIAS_PARADO;
+  const preco = p.anuncio?.preco ? ` · anunciada por ${money(p.anuncio.preco)}` : '';
+  return `<div class="pc ${selecao.has(p.id)?'sel':''}" onclick="abrirPeca('${p.id}')">
+    ${vendivel ? `<input type="checkbox" class="ck" ${selecao.has(p.id)?'checked':''} onclick="event.stopPropagation();toggleSel('${p.id}')" aria-label="Selecionar">` : ''}
+    <div class="b">
+      <div class="nm">${esc(nomeProduto(p.produtoId))}</div>
+      <div class="meta"><span class="mono">${esc(p.codigo)}</span>${p.codFabricante?` · <span class="mono">${esc(p.codFabricante)}</span>`:''} · ${statusChip(p.status)}${esc(preco)}</div>
+    </div>
+    <div class="r">
+      <div class="num">${money(p.custo)}</div>
+      <div class="meta ${alerta?'loss':''}">${ehHistorico(p.status) ? dataBR(p.dataCompra) : d+' dia'+(d===1?'':'s')}</div>
+    </div>
+  </div>`;
+}
+function linhaGrupo(k, ps){
+  const st = ps[0].status, vendivel = VENDIVEIS.includes(st), aberto = gruposAbertos.has(k);
+  const nSel = ps.filter(p=>selecao.has(p.id)).length;
+  const total = ps.reduce((s,p)=>s+(p.custo||0),0), custos = [...new Set(ps.map(p=>p.custo))];
+  const ds = ps.map(p=>dias(p.dataCompra)), dMax = Math.max(...ds), dMin = Math.min(...ds);
+  const alerta = EM_ESTOQUE.includes(st) && dMax>DIAS_PARADO;
+  const fabs = [...new Set(ps.map(p=>p.codFabricante).filter(Boolean))];
+  const precos = [...new Set(ps.map(p=>p.anuncio?.preco).filter(Boolean))];
+  const kq = esc(JSON.stringify(k));
+  return `<div class="grupo ${aberto?'aberto':''}">
+    <div class="pc ${nSel?'sel':''}" onclick="toggleGrupo(${kq})">
+      ${vendivel ? `<input type="checkbox" class="ck" ${nSel===ps.length?'checked':''} ${nSel&&nSel<ps.length?'data-ind="1"':''} onclick="event.stopPropagation();toggleGrupoSel(${kq})" aria-label="Selecionar todas">` : ''}
+      <div class="gq">${ps.length}×</div>
+      <div class="b">
+        <div class="nm">${esc(nomeProduto(ps[0].produtoId))}</div>
+        <div class="meta"><span class="mono">${esc(ps[0].codigo)} … ${esc(ps[ps.length-1].codigo)}</span> · ${statusChip(st)}${fabs.length===1?` · <span class="mono">${esc(fabs[0])}</span>`:fabs.length>1?` · ${fabs.length} cód. fabricante`:''}${precos.length===1?` · anunciadas por ${money(precos[0])}`:''}${nSel?` · <b style="color:var(--blue-bright)">${nSel} selecionada(s)</b>`:''}</div>
+      </div>
+      <div class="r">
+        <div class="num">${money(total)}</div>
+        <div class="meta ${alerta?'loss':''}">${custos.length===1?money(custos[0]):'média '+money(total/ps.length)}/un${ehHistorico(st)?'':` · ${dMin===dMax?dMax:dMin+'–'+dMax} dia${dMax===1?'':'s'}`}</div>
+      </div>
+      <span class="chev">▶</span>
+    </div>
+    ${aberto ? `<div class="sub">
+      ${vendivel ? `<div class="subtop">Selecionar <input type="number" min="1" max="${ps.length}" id="qn-${esc(k.replace(/[^a-zA-Z0-9]/g,''))}" value="${nSel||''}" placeholder="qtd" onclick="event.stopPropagation()" onkeydown="if(event.key==='Enter')selecionarN(${kq},this.value)">
+        de ${ps.length} <button class="btn sm" onclick="selecionarN(${kq},document.getElementById('qn-${esc(k.replace(/[^a-zA-Z0-9]/g,''))}').value)">ok</button>
+        <button class="btn sm ghost" onclick="toggleGrupoSel(${kq})">${nSel===ps.length?'nenhuma':'todas'}</button></div>` : ''}
+      ${ps.map(p=>{ const d=dias(p.dataCompra); return `<div class="sr ${selecao.has(p.id)?'sel':''}" onclick="abrirPeca('${p.id}')">
+        ${vendivel ? `<input type="checkbox" class="ck" ${selecao.has(p.id)?'checked':''} onclick="event.stopPropagation();toggleSel('${p.id}')" aria-label="Selecionar">` : ''}
+        <span class="cod mono">${esc(p.codigo)}</span><span class="sfab mono">${esc(p.codFabricante||'')}</span>
+        <span class="num">${money(p.custo)}</span><span class="muted" style="flex:0 0 64px;text-align:right">${ehHistorico(p.status)?dataBR(p.dataCompra):d+' dia'+(d===1?'':'s')}</span></div>`; }).join('')}
+    </div>` : ''}
+  </div>`;
+}
+function toggleGrupo(k){ gruposAbertos.has(k) ? gruposAbertos.delete(k) : gruposAbertos.add(k); renderEstoque(); }
+// marca/desmarca todas as peças do grupo
+function toggleGrupoSel(k){
+  const ids = gruposVisiveis[k]||[], todas = ids.every(id=>selecao.has(id));
+  ids.forEach(id=> todas ? selecao.delete(id) : selecao.add(id));
+  renderEstoque();
+}
+// seleciona as N primeiras peças do grupo (menor código = mais antigas)
+function selecionarN(k, n){
+  const ids = gruposVisiveis[k]||[]; n = Math.max(0, Math.min(ids.length, Math.floor(num(n))));
+  ids.forEach(id=>selecao.delete(id)); ids.slice(0,n).forEach(id=>selecao.add(id));
+  gruposAbertos.add(k); renderEstoque();
+}
 function toggleSel(id){ selecao.has(id) ? selecao.delete(id) : selecao.add(id); renderEstoque(); }
-function limparSelecao(){ selecao.clear(); renderSelbar(); document.querySelectorAll('.pc.sel').forEach(e=>{e.classList.remove('sel'); const c=e.querySelector('.ck'); if(c) c.checked=false;}); }
+function limparSelecao(){ selecao.clear(); if($('listaPecas')) renderEstoque(); else renderSelbar(); }
 const selecionadas = () => [...selecao].map(pecaPorId).filter(Boolean);
 function renderSelbar(){
   // remove da seleção o que já não é vendível (ex.: vendida em outro aparelho)
@@ -656,9 +730,9 @@ function desenharLinha(k, st){
     </div>
     <div class="grid">
       ${campos.map((c,i)=>campoSelect(k+'c'+i, c, st.valores[c]||'', catValores, 'resumoCompra()', obrig.includes(c))).join('')}
-      ${st.catId?`<div class="field fcod"><label>Cód. fabricante</label><input class="lCod mono" list="dlCodFab" value="${esc(st.cod)}" placeholder="Opcional" autocomplete="off"></div>`:''}
     </div>
     <div class="grid2">
+      <div class="field fcod"><label>Cód. fabricante</label><input class="lCod mono" list="dlCodFab" value="${esc(st.cod)}" placeholder="Opcional" autocomplete="off"></div>
       <div class="field"><label>Qtd *</label><input class="lQtd" inputmode="numeric" value="${esc(st.qtd)}" oninput="resumoCompra()"></div>
       <div class="field"><label>Informar valor</label><div class="seg"><button type="button" class="${unit?'active':''}" onclick="modoValor('${k}','unit')">Unitário</button><button type="button" class="${unit?'':'active'}" onclick="modoValor('${k}','total')">Total</button></div></div>
       <div class="field"><label>${unit?'Valor por peça':'Valor total do item'} (R$) *</label><input class="lValor" inputmode="decimal" placeholder="0,00" value="${esc(st.valor)}" oninput="resumoCompra()"></div>
@@ -695,7 +769,7 @@ function specDaLinha(st){
   const novo = st.catId==='__novo__';
   const t = novo ? {nome:st.tipoNovoNome, campos:CAMPOS_PADRAO, obrigatorios:[], opcoes:{}} : tipoPorId(st.catId);
   if(!t || !t.nome) return {t:null, atrs:{}, nome:'', prod:null, realCat:null};
-  const realCat = categorias.find(c=>c.id===st.catId) || categorias.find(c=>c.nome.toLowerCase()===t.nome.toLowerCase());
+  const realCat = categorias.find(c=>c.id===st.catId) || categorias.find(c=>semAcento(c.nome)===semAcento(t.nome));
   const atrs = {}; t.campos.forEach(c=>{ const v = normalizar(c, st.valores[c], realCat?.id || (novo?null:st.catId)); if(v) atrs[c]=v; });
   const nome = [t.nome, ...t.campos.map(c=>atrs[c]).filter(Boolean)].join(' ');
   const prod = realCat ? produtos.find(p=>p.categoriaId===realCat.id && mesmoAtrs(p.atrs||{}, atrs)) : null;
@@ -1262,24 +1336,30 @@ const CAMPOS_PADRAO = ['Marca','Modelo'];
 // criada no primeiro cadastro. "opcoes" são sugestões iniciais — os valores
 // que você usar (via "Outro…") se somam a elas.
 const TIPOS_PADRAO = [
-  {nome:'Memória RAM', campos:['Marca','Uso','Modelo','Capacidade','Frequência'], obrigatorios:['Modelo','Capacidade'],
-   opcoes:{Uso:['Servidor','Desktop','Notebook'], Modelo:['DDR3','DDR4','DDR5']}},
+  {nome:'Memória RAM', campos:['Marca','Tipo','Aplicação','Capacidade','Frequência','Rank'], obrigatorios:['Tipo','Capacidade'],
+   opcoes:{Tipo:['DDR3 UDIMM','DDR3 RDIMM ECC','DDR4 UDIMM','DDR4 SODIMM','DDR4 RDIMM ECC','DDR4 LRDIMM ECC','DDR5 UDIMM','DDR5 SODIMM','DDR5 RDIMM ECC'],
+           'Aplicação':['Servidores','Desktop','Notebook'], Rank:['1Rx4','1Rx8','1Rx16','2Rx4','2Rx8','4Rx4','8Rx4']},
+   // nomes antigos de campos que equivalem aos novos (usado ao aplicar o padrão numa categoria existente)
+   aliases:{Tipo:['Modelo','Tecnologia'], 'Aplicação':['Uso','Aplicacao']}},
   {nome:'Armazenamento', campos:['Marca','Interface','Capacidade','Formato'], obrigatorios:['Interface','Capacidade'],
    opcoes:{Interface:['SSD SATA','SSD NVMe','HDD SATA','HDD SAS'], Formato:['2.5"','3.5"','M.2']}},
 ];
 // categorias existentes + tipos prontos ainda não criados (id "tpl:<nome>")
 function tiposDisponiveis(){
   const ts = categorias.map(c=>({id:c.id, nome:c.nome, campos:c.campos||[], obrigatorios:c.obrigatorios||[], opcoes:c.opcoes||{}}));
-  TIPOS_PADRAO.forEach(t=>{ if(!ts.some(c=>c.nome.toLowerCase()===t.nome.toLowerCase())) ts.push({id:'tpl:'+t.nome, ...t, template:true}); });
+  TIPOS_PADRAO.forEach(t=>{ if(!ts.some(c=>semAcento(c.nome)===semAcento(t.nome))) ts.push({id:'tpl:'+t.nome, ...t, template:true}); });
   return ts.sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR'));
 }
 const tipoPorId = id => id ? tiposDisponiveis().find(t=>t.id===id) : null;
-// Padroniza o que foi digitado: "16 gb" → "16GB", "2666 MHz" → "2666", e
-// "samsung" → "Samsung" se já existir assim — evita opções duplicadas.
+// Padroniza o que foi digitado: "16 gb" → "16GB", "2133 mhz" → "2133MHz",
+// "2rx4" → "2Rx4", e "samsung" → "Samsung" se já existir assim — evita
+// opções duplicadas.
 function normalizar(campo, v, catId){
   v = String(v||'').trim().replace(/\s+/g,' '); if(!v) return '';
   const m = v.match(/^(\d+(?:[.,]\d+)?)\s*(gb|tb|mb)$/i); if(m) v = m[1]+m[2].toUpperCase();
-  if(/^frequ/i.test(campo)){ const f = v.match(/^(\d+)\s*(mhz|mt\/s)?$/i); if(f) v = f[1]; }
+  if(/^frequ/i.test(campo)){ const f = v.match(/^(\d+)\s*(mhz|mt\/s)?$/i); if(f) v = f[1]+'MHz'; }
+  if(/^aplica/i.test(campo) && /^servidor(es)?$/i.test(v)) v = 'Servidores';
+  if(/^rank/i.test(campo)){ const r = v.match(/^(\d+)\s*r\s*x\s*(\d+)$/i); if(r) v = r[1]+'Rx'+r[2]; }
   return valoresCampo(campo, catId).find(o=>o.toLowerCase()===v.toLowerCase()) || v;
 }
 const ordenarValores = a => a.sort((x,y)=>String(x).localeCompare(String(y),'pt-BR',{numeric:true}));
@@ -1298,7 +1378,9 @@ function campoSelect(id, campo, valor, catId=null, cb='pfNome()', obrig=false){
   const ops = valoresCampo(campo, catId);
   if(valor){ const ex = ops.find(o=>o.toLowerCase()===String(valor).toLowerCase()); if(ex) valor = ex; }
   const outro = !ops.length || (valor && !ops.includes(valor));
-  return `<div class="field"><label>${esc(campo)}${obrig?' *':''}</label>
+  // largura pelo maior texto possível do campo (em linha, na tela da compra)
+  const larg = Math.round(Math.min(230, Math.max(92, 46 + 8.4*Math.max(campo.length+2, String(valor||'').length, ...ops.map(o=>o.length)))));
+  return `<div class="field" style="flex:1 1 ${larg}px"><label>${esc(campo)}${obrig?' *':''}</label>
     ${ops.length ? `<select id="${id}" onchange="campoMudou('${id}');${cb}">
       <option value="">—</option>${ops.map(o=>`<option ${o===valor?'selected':''} value="${esc(o)}">${esc(o)}</option>`).join('')}
       <option value="__outro__" ${outro?'selected':''}>Outro…</option></select>` : ''}
@@ -1450,22 +1532,66 @@ function renderCatalogo(){
 
 // ---------- editar categoria: renomear, adicionar, remover e reordenar campos ----------
 let catEd = null;
+const semAcento = t => String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+const templateDe = nome => TIPOS_PADRAO.find(t=>semAcento(t.nome)===semAcento(nome));
 function abrirCategoria(id){
   const c = categorias.find(x=>x.id===id);
-  catEd = {id, nome:c.nome, campos:(c.campos||[]).map(n=>({orig:n, nome:n}))};
+  catEd = {id, nome:c.nome, campos:(c.campos||[]).map(n=>({orig:n, nome:n})), padrao:null, renomear:false};
+  desenharCategoria();
+}
+// Troca os campos da categoria pelos do tipo pronto, levando os valores
+// dos campos equivalentes (mesmo nome, ou Modelo→Tipo, Uso→Aplicação)
+// Reconhece o tipo de dado pelo conteúdo — mais confiável que o nome do
+// campo (ex.: um campo antigo "Tipo" pode estar guardando "servidor").
+const PADROES_VALOR = {
+  'Capacidade': /^\d+([.,]\d+)?\s*(gb|tb|mb)$/i,
+  'Tipo':       /ddr\d|dimm|ecc/i,
+  'Aplicação':  /^(servidor|servidores|desktop|notebook)$/i,
+  'Frequência': /^\d{3,4}\s*(mhz|mt\/s)?$/i,
+  'Rank':       /^\d\s*r\s*x\s*\d+$/i,
+  'Interface':  /sata|nvme|sas/i,
+  'Formato':    /^(2[.,]5|3[.,]5|m\.?2)/i,
+};
+function aplicarPadrao(){
+  const t = templateDe(catEd.nome); if(!t) return;
+  const antigos = catEd.campos.filter(c=>c.orig).map(c=>c.orig);
+  const prods = produtos.filter(p=>p.categoriaId===catEd.id);
+  const usados = new Set();
+  // 1º pelo conteúdo: campo antigo cujos valores (maioria) batem com o padrão
+  const porConteudo = nome => { const re = PADROES_VALOR[nome]; if(!re) return null;
+    return antigos.find(o=>{ if(usados.has(o)) return false; const vs = prods.map(p=>p.atrs?.[o]).filter(Boolean);
+      return vs.length && vs.filter(v=>re.test(String(v).trim())).length/vs.length >= .6; }); };
+  // 2º pelo nome (ou nome antigo equivalente), se o conteúdo não decidiu
+  const porNome = nome => { const nomes = [nome, ...(t.aliases?.[nome]||[])].map(semAcento);
+    return antigos.find(o=>!usados.has(o) && nomes.includes(semAcento(o)) && !Object.entries(PADROES_VALOR).some(([n,re])=>n!==nome && prods.some(p=>re.test(String(p.atrs?.[o]||''))))); };
+  const map = {};
+  t.campos.forEach(n=>{ const o = porConteudo(n); if(o){ map[n]=o; usados.add(o); } });
+  t.campos.forEach(n=>{ if(!map[n]){ const o = porNome(n); if(o){ map[n]=o; usados.add(o); } } });
+  catEd.antigos = antigos;
+  catEd.campos = t.campos.map(nome=>({orig: map[nome] || null, nome}));
+  catEd.nome = t.nome; catEd.padrao = t; catEd.renomear = true;
   desenharCategoria();
 }
 function desenharCategoria(){
   abrirModal(`${cab('Editar categoria')}
     <div class="field"><label>Nome</label><input id="ceNome" value="${esc(catEd.nome)}" oninput="catEd.nome=this.value"></div>
-    <label>Campos (na ordem em que formam o nome do produto)</label>
+    ${templateDe(catEd.nome) && !catEd.padrao ? `<div class="notice">Esta categoria tem um padrão pronto (${esc(templateDe(catEd.nome).campos.join(', '))}). <button class="btn sm" style="margin-left:6px" onclick="aplicarPadrao()">Aplicar campos padrão</button></div>` : ''}
+    ${catEd.padrao ? `<div class="notice" style="border-color:var(--blue)">Confira de qual campo antigo vem o valor de cada campo novo (o sistema sugeriu pelo conteúdo). Campos antigos não usados serão removidos dos produtos.</div>
+      <div class="tw"><table><thead><tr><th>Campo novo</th><th>Valor vem de</th><th>Exemplo</th></tr></thead><tbody>
+      ${catEd.campos.map((c,i)=>{ const ex = c.orig ? produtos.find(p=>p.categoriaId===catEd.id && p.atrs?.[c.orig])?.atrs[c.orig] : '';
+        return `<tr><td><b>${esc(c.nome)}</b></td><td><select onchange="catEd.campos[${i}].orig=this.value||null;desenharCategoria()" style="padding:6px 8px;font-size:14px">
+          <option value="">— vazio —</option>${(catEd.antigos||[]).map(o=>`<option value="${esc(o)}" ${o===c.orig?'selected':''}>${esc(o)}</option>`).join('')}</select></td>
+          <td class="muted mono" style="font-size:12px">${esc(ex||'')}${ex&&normalizar(c.nome,ex,null)!==ex?' → '+esc(normalizar(c.nome,ex,null)):''}</td></tr>`; }).join('')}
+      </tbody></table></div>` : ''}
+    ${catEd.padrao ? '' : `<label>Campos (na ordem em que formam o nome do produto)</label>
     ${catEd.campos.map((c,i)=>`<div class="campo-row">
       <input value="${esc(c.nome)}" oninput="catEd.campos[${i}].nome=this.value">
       <button class="btn sm" ${i===0?'disabled':''} onclick="catMover(${i},-1)" aria-label="Subir">↑</button>
       <button class="btn sm" ${i===catEd.campos.length-1?'disabled':''} onclick="catMover(${i},1)" aria-label="Descer">↓</button>
       <button class="btn sm danger" onclick="catEd.campos.splice(${i},1);desenharCategoria()" aria-label="Remover">×</button></div>`).join('')}
-    <button class="btn sm" onclick="catEd.campos.push({orig:null,nome:''});desenharCategoria()">+ Campo</button>
+    <button class="btn sm" onclick="catEd.campos.push({orig:null,nome:''});desenharCategoria()">+ Campo</button>`}
     <div class="hint">Renomear um campo atualiza todos os produtos. Remover um campo apaga esse dado dos produtos desta categoria.</div>
+    <div class="checks" style="margin-top:10px"><label><input type="checkbox" ${catEd.renomear?'checked':''} onchange="catEd.renomear=this.checked">Refazer o nome dos produtos pelos campos (Categoria + valores)</label></div>
     <div class="actions">
       ${produtos.some(p=>p.categoriaId===catEd.id)?'':`<button class="btn danger" onclick="excluirCategoria()">Excluir categoria</button>`}
       <button class="btn primary" onclick="salvarCategoria()">Salvar</button></div>`);
@@ -1479,10 +1605,18 @@ async function salvarCategoria(){
   const prods = produtos.filter(p=>p.categoriaId===catEd.id);
   try{
     // até ~450 produtos por lote (limite do Firestore é 500 operações)
-    const ops = [b=>b.update(db.collection('categorias').doc(catEd.id), {nome, campos:campos.map(c=>c.nome)})];
+    const extra = catEd.padrao ? {obrigatorios:catEd.padrao.obrigatorios||[], opcoes:catEd.padrao.opcoes||{}} : {};
+    const ops = [b=>b.update(db.collection('categorias').doc(catEd.id), {nome, campos:campos.map(c=>c.nome), ...extra})];
+    const nomesUsados = new Set(produtos.filter(p=>p.categoriaId!==catEd.id).map(p=>p.nome.toLowerCase()));
     prods.forEach(p=>{
-      const atrs = {}; campos.forEach(c=>{ const v = c.orig ? p.atrs?.[c.orig] : ''; if(v) atrs[c.nome]=v; });
-      ops.push(b=>b.update(db.collection('produtos').doc(p.id), {atrs, categoria:nome}));
+      const atrs = {}; campos.forEach(c=>{ const v = c.orig ? normalizar(c.nome, p.atrs?.[c.orig], null) : ''; if(v) atrs[c.nome]=v; });
+      const upd = {atrs, categoria:nome};
+      if(catEd.renomear){
+        let nn = [nome, ...campos.map(c=>atrs[c.nome]).filter(Boolean)].join(' ');
+        // dois produtos que ficariam com o mesmo nome: mantém o antigo no segundo
+        upd.nome = nomesUsados.has(nn.toLowerCase()) ? p.nome : nn; nomesUsados.add(upd.nome.toLowerCase());
+      }
+      ops.push(b=>b.update(db.collection('produtos').doc(p.id), upd));
     });
     for(let i=0;i<ops.length;i+=450){ const b=db.batch(); ops.slice(i,i+450).forEach(f=>f(b)); await b.commit(); }
     fecharModal(); toast('Categoria atualizada.');

@@ -213,10 +213,12 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--panel-2)}
 .anHead{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--text-dim);padding:0 0 4px}
 .anl{border-top:1px solid var(--line);padding:8px 0}
 .anl .field{margin:0} .anl .field label{display:none}
-.anl.off .anPl,.anl.off .field,.anl.off .anRes{opacity:.45}
+.anl.off .anPl,.anl.off .field,.anl.off .anLuc{opacity:.45}
+.anl .anLuc{grid-column:3 / -1;font-size:12px;margin-top:-4px}
+.anl .anRec{font-weight:600}
 .anPl{font-weight:600}
 @media (max-width:760px){ .anHead{display:none} .anl{grid-template-columns:28px 1fr 1fr} .anl .field label{display:block}
-  .anl .anPl,.anl .anNome,.anl .anFP,.anl .anRes{grid-column:2 / span 2} .anl .anFT{grid-column:2} .anl .anFF{grid-column:3} .anl .anRes{text-align:left} }
+  .anl .anPl,.anl .anNome,.anl .anLuc{grid-column:2 / span 2} .anl .anFP{grid-column:2;order:1} .anl .anFR{grid-column:3;order:2} .anl .anFT{grid-column:2;order:3} .anl .anFF{grid-column:3;order:4} .anl .anLuc{margin-top:0;order:5} }
 @media (min-width:761px){ td.num{white-space:nowrap} }
 .pot .lb{color:var(--text-dim)}
 .ln .lMatch{margin-top:-2px;min-height:16px}
@@ -1080,7 +1082,9 @@ function abrirAnuncio(ps){
 function anLer(){
   document.querySelectorAll('#anLinhas .anl').forEach((d,i)=>{ const l = an.linhas[i]; if(!l) return;
     l.on = d.querySelector('.anOn').checked; l.preco = num(d.querySelector('.anPreco').value);
-    l.taxaPct = num(d.querySelector('.anPct').value); l.taxaFixa = num(d.querySelector('.anFixa').value);
+    // taxa % calculada a partir do "você recebe" guarda a versão exata (o campo mostra arredondado)
+    const fp = d.querySelector('.anPct'); l.taxaPct = fp.dataset.exato && fp.value===fp.dataset.mostra ? Number(fp.dataset.exato) : num(fp.value);
+    l.taxaFixa = num(d.querySelector('.anFixa').value);
     const nm = d.querySelector('.anNome'); if(nm) l.nome = nm.value.trim(); });
 }
 function anAdd(nome){
@@ -1091,12 +1095,26 @@ function anAdd(nome){
   desenharAnuncio();
   if(!nome) setTimeout(()=>[...document.querySelectorAll('.anNome')].pop()?.focus(), 0);
 }
-function anCalc(){
+// origem = campo digitado. Digitando "Você recebe", a taxa % é calculada
+// (mantendo a taxa fixa); digitando preço ou taxas, o "Você recebe" é calculado.
+function anCalc(origem){
+  if(origem?.classList.contains('anRec')){
+    const d = origem.closest('.anl'), preco = num(d.querySelector('.anPreco').value), rec = num(origem.value);
+    let fixa = num(d.querySelector('.anFixa').value);
+    if(preco>0 && origem.value.trim()!==''){
+      if(preco-rec-fixa < 0){ fixa = Math.max(0, r2(preco-rec)); d.querySelector('.anFixa').value = fixa ? n2(fixa) : ''; }
+      const exato = Math.max(0, (preco-rec-fixa)/preco*100), fp = d.querySelector('.anPct');
+      fp.value = fp.dataset.mostra = exato ? String(Math.round(exato*100)/100).replace('.',',') : '';
+      fp.dataset.exato = String(exato);
+    }
+  } else if(origem?.classList.contains('anPct')) delete origem.dataset.exato;
   anLer();
   document.querySelectorAll('#anLinhas .anl').forEach((d,i)=>{ const l = an.linhas[i];
-    const rec = l.preco - l.preco*l.taxaPct/100 - l.taxaFixa, luc = rec - an.custo;
+    const rec = r2(l.preco - l.preco*l.taxaPct/100 - l.taxaFixa), luc = rec - an.custo;
     d.classList.toggle('off', !l.on);
-    d.querySelector('.anRes').innerHTML = l.preco>0 ? `<div class="num">${money(rec)}</div><div class="num ${luc>=0?'profit':'loss'}" style="font-size:12px">${money(luc)} (${pct(an.custo>0?luc/an.custo*100:0)})</div>` : '<span class="muted">—</span>';
+    const fr = d.querySelector('.anRec');
+    if(fr !== origem) fr.value = l.preco>0 ? n2(rec) : '';
+    d.querySelector('.anLuc').innerHTML = l.preco>0 ? `<span class="num ${luc>=0?'profit':'loss'}">lucro ${money(luc)} (${pct(an.custo>0?luc/an.custo*100:0)})</span>${l.taxaPct||l.taxaFixa?` <span class="muted">· taxas ${money(l.preco-rec)}</span>`:''}` : '';
   });
 }
 function desenharAnuncio(){
@@ -1104,18 +1122,19 @@ function desenharAnuncio(){
   const faltam = PLAT_SUGERIDAS.filter(nm=>!an.linhas.some(l=>l.nome.toLowerCase()===nm.toLowerCase()));
   abrirModal(`${cab(n>1?`Anunciar ${n} peças`:'Anunciar')}
     <div class="hint" style="margin:-6px 0 10px">Marque onde está anunciada. Valores <b>por peça</b> · custo ${n>1?'médio ':''}${money(an.custo)}.</div>
-    <div class="anHead"><span></span><span>Plataforma</span><span>Preço anunciado</span><span>Taxa %</span><span>Taxa fixa R$</span><span class="r">Você recebe · lucro</span></div>
+    <div class="anHead"><span></span><span>Plataforma</span><span>Preço anunciado</span><span>Taxa %</span><span>Taxa fixa R$</span><span>Você recebe R$</span></div>
     <div id="anLinhas">${an.linhas.map((l,i)=>`<div class="anl ${l.on?'':'off'}">
       <input type="checkbox" class="anOn ck" ${l.on?'checked':''} onchange="anCalc()" aria-label="Anunciada">
       ${l.nova ? `<input class="anNome" placeholder="Nome da plataforma" value="${esc(l.nome)}">` : `<div class="anPl">${esc(l.nome)}</div>`}
-      <div class="field anFP"><label>Preço (R$)</label><input class="anPreco" inputmode="decimal" value="${l.preco?n2(l.preco):''}" placeholder="0,00" oninput="anCalc()"></div>
-      <div class="field anFT"><label>Taxa %</label><input class="anPct" inputmode="decimal" value="${l.taxaPct?String(l.taxaPct).replace('.',','):''}" placeholder="0" oninput="anCalc()"></div>
-      <div class="field anFF"><label>Taxa fixa R$</label><input class="anFixa" inputmode="decimal" value="${l.taxaFixa?n2(l.taxaFixa):''}" placeholder="0,00" oninput="anCalc()"></div>
-      <div class="anRes r"></div></div>`).join('')}</div>
+      <div class="field anFP"><label>Preço (R$)</label><input class="anPreco" inputmode="decimal" value="${l.preco?n2(l.preco):''}" placeholder="0,00" oninput="anCalc(this)"></div>
+      <div class="field anFT"><label>Taxa %</label>${(()=>{ const m = l.taxaPct ? String(Math.round(l.taxaPct*100)/100).replace('.',',') : ''; return `<input class="anPct" inputmode="decimal" value="${m}" data-mostra="${m}" data-exato="${l.taxaPct||''}" placeholder="0" oninput="anCalc(this)">`; })()}</div>
+      <div class="field anFF"><label>Taxa fixa R$</label><input class="anFixa" inputmode="decimal" value="${l.taxaFixa?n2(l.taxaFixa):''}" placeholder="0,00" oninput="anCalc(this)"></div>
+      <div class="field anFR"><label>Você recebe R$</label><input class="anRec" inputmode="decimal" placeholder="0,00" oninput="anCalc(this)"></div>
+      <div class="anLuc"></div></div>`).join('')}</div>
     <div class="actions" style="justify-content:flex-start;margin-top:8px">
       ${faltam.map(nm=>`<button class="btn sm" style="flex:0 0 auto" onclick="anAdd(${esc(JSON.stringify(nm))})">+ ${esc(nm)}</button>`).join('')}
       <button class="btn sm" style="flex:0 0 auto" onclick="anAdd('')">+ Outra</button></div>
-    <div class="hint">Taxa % = comissão sobre o preço. Taxa fixa = valor cobrado por venda (ex.: tarifa fixa do Mercado Livre ou da Shopee). As taxas que você usar ficam salvas para o próximo anúncio.</div>
+    <div class="hint">Preencha as taxas <b>ou</b> digite direto o <b>Você recebe</b> que a plataforma mostra — a taxa % é calculada sozinha. As taxas usadas ficam salvas para o próximo anúncio.</div>
     <div class="actions"><button class="btn ghost" onclick="fecharModal()">Cancelar</button><button class="btn primary" onclick="salvarAnuncio()">Salvar</button></div>`, true);
   anCalc();
 }
@@ -1128,7 +1147,8 @@ async function salvarAnuncio(){
   if(sel.some(l=>l.taxaPct<0||l.taxaPct>100||l.taxaFixa<0||l.preco<0)) return toast('Confira preço e taxas.');
   // nome digitado igual a uma plataforma existente usa a existente
   sel.forEach(l=>{ const ex = plataformas.find(p=>p.nome.toLowerCase()===l.nome.toLowerCase()); if(ex) l.nome = ex.nome; });
-  const por = {}; sel.forEach(l=>por[l.nome] = {preco:r2(l.preco), taxaPct:l.taxaPct, taxaFixa:r2(l.taxaFixa)});
+  sel.forEach(l=>l.taxaPct = Math.round(l.taxaPct*10000)/10000);
+  const por = {}; sel.forEach(l=>por[l.nome] = {preco:r2(l.preco), taxaPct:l.taxaPct, taxaFixa:r2(l.taxaFixa), recebe:r2(l.preco - l.preco*l.taxaPct/100 - l.taxaFixa)});
   const precos = sel.map(l=>l.preco).filter(v=>v>0);
   const preco = precos.length ? Math.min(...precos) : 0;   // referência: o menor preço anunciado
   try{

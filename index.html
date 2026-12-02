@@ -1867,6 +1867,8 @@ function abrirProdutoForm(id, opts={}){
         precoVenda: p?.precoVenda||0, precoMin: p?.precoMin||0, sku: p?.sku||'', skuEditado: !!p?.sku,
         cods: id ? codsComQtd(id) : []};
   pf.campos = camposDaCategoria(pf.catId);
+  // nome só conta como "editado à mão" se for diferente do automático
+  if(p) pf.nomeEditado = p.nome !== nomeAuto();
   desenharProdForm();
 }
 // códigos de fabricante das peças deste produto, para corrigir em todas de uma vez
@@ -1966,6 +1968,16 @@ async function pfSalvar(continuar){
   if(!Object.keys(atrs).length) return toast('Preencha pelo menos um campo.');
   const falta = (cat?.obrigatorios||[]).filter(c=>pf.campos.includes(c) && !atrs[c]);
   if(falta.length) return toast('Preencha '+falta.join(' e ')+'.');
+  // especificação ficou igual à de outro produto → oferece juntar
+  if(pf.id && !criar){
+    const igual = produtos.find(p=>p.id!==pf.id && p.categoriaId===pf.catId && mesmoAtrs(p.atrs||{}, atrs));
+    if(igual){
+      const n = pecas.filter(x=>x.produtoId===pf.id).length;
+      if(!confirm(`Já existe um produto com essa especificação:\n${igual.nome}\n\nJuntar os dois? As ${n} peça(s) deste produto passam para ele e este cadastro é excluído.`))
+        return toast('Não salvo: a especificação ficou igual à de outro produto.');
+      return juntarProdutos(pf.id, igual.id);
+    }
+  }
   const nome = (pf.nome||'').trim().replace(/\s+/g,' ');
   if(!nome) return toast('Informe o nome do produto.');
   if(produtos.some(p=>p.id!==pf.id && p.nome.toLowerCase()===nome.toLowerCase())) return toast('Já existe um produto com esse nome no catálogo.');
@@ -1999,6 +2011,29 @@ async function pfSalvar(continuar){
   } else {
     (pf.camada===2 ? fecharModal2 : fecharModal)(); toast('Produto salvo.');
   }
+}
+// Move peças, vendas e compras de um produto para outro e exclui o de origem
+async function juntarProdutos(origemId, destinoId){
+  const orig = produtoPorId(origemId), dest = produtoPorId(destinoId); if(!orig || !dest) return;
+  const b = db.batch();
+  const codsTroca = (pf?.id===origemId ? pf.cods||[] : []).filter(c=>c.novo.trim()!==c.orig);
+  const ps = pecas.filter(x=>x.produtoId===origemId);
+  ps.forEach(x=>{ const t = codsTroca.find(c=>c.orig===String(x.codFabricante||'').trim());
+    b.update(db.collection('pecas').doc(x.id), {produtoId: destinoId, ...(t ? {codFabricante: t.novo.trim()} : {})}); });
+  vendas.filter(v=>(v.itens||[]).some(i=>i.produtoId===origemId)).forEach(v=>
+    b.update(db.collection('vendas').doc(v.id), {itens: v.itens.map(i=>i.produtoId===origemId ? {...i, produtoId: destinoId} : i)}));
+  for(const cid of new Set(ps.map(x=>x.compraId).filter(Boolean))){
+    try{ const d = await db.collection('compras').doc(cid).get();
+      if(d.exists){ const linhas = (d.data().linhas||[]).map(l=>l.produtoId===origemId ? {...l, produtoId: destinoId} : l); b.update(db.collection('compras').doc(cid), {linhas}); }
+    }catch(e){ console.error(e); }
+  }
+  const precos = {}; if(!dest.precoVenda && orig.precoVenda) precos.precoVenda = orig.precoVenda; if(!dest.precoMin && orig.precoMin) precos.precoMin = orig.precoMin;
+  if(Object.keys(precos).length) b.update(db.collection('produtos').doc(destinoId), precos);
+  b.delete(db.collection('produtos').doc(origemId));
+  try{ await b.commit(); }
+  catch(e){ console.error(e); return toast('Erro ao juntar os produtos.'); }
+  if(pf?.id===origemId) (pf.camada===2 ? fecharModal2 : fecharModal)();
+  toast(`Produtos juntados: ${ps.length} peça(s) agora em "${dest.nome}".`);
 }
 async function excluirProduto(id){
   if(pecas.some(x=>x.produtoId===id)) return toast('Este produto tem peças registradas — não pode ser excluído.');

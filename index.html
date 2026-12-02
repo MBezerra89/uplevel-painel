@@ -818,7 +818,7 @@ function addLinhaCompra(){
 function camposDoTipo(catId){ if(!catId) return []; if(catId==='__novo__') return CAMPOS_PADRAO; return tipoPorId(catId)?.campos || []; }
 function desenharLinha(k, st){
   const d = $(k), tipos = tiposDisponiveis(), t = st.catId==='__novo__' ? null : tipoPorId(st.catId);
-  const campos = camposDoTipo(st.catId), obrig = t?.obrigatorios || [];
+  const campos = camposDoTipo(st.catId), obrig = obrigDe(t);
   const catValores = st.catId==='__novo__' ? null : st.catId;
   d.dataset.modo = st.modo;
   const unit = st.modo==='unit';
@@ -969,6 +969,7 @@ function resumoCompra(){
     const mg = d.querySelector('.lMarg');
     if(mg) mg.innerHTML = !cu || !(al>0||mi>0) ? '' :
       [al>0?`esperada: <b class="${al>=cu?'profit':'loss'}">${money(al-cu)}</b> (${pct((al-cu)/cu*100)})`:'', mi>0?`no mínimo: <b class="${mi>=cu?'profit':'loss'}">${money(mi-cu)}</b> (${pct((mi-cu)/cu*100)})`:''].filter(Boolean).join(' · ')+' <span style="opacity:.7">por peça, antes de taxas</span>';
+    const avisoL = sp.t ? [avisoCodFreq(st.cod, sp.atrs), ...(sp.prod ? [] : errosSpec(sp.t.nome, sp.atrs))].filter(Boolean) : [];
     if(!sp.t || !Object.keys(sp.atrs).length) m.innerHTML = '';
     else if(sp.prod){ const cm = custoMedio(sp.prod.id);
       const mudouPreco = (al>0 && r2(al)!==r2(+sp.prod.precoVenda||0)) || (mi>0 && r2(mi)!==r2(+sp.prod.precoMin||0));
@@ -978,6 +979,7 @@ function resumoCompra(){
         + (cm.n && novo ? ` → com esta compra <b class="num">${money(novo)}</b> (${cm.n+q} peças, sem frete)` : '') + '</div>'
         + (mudouPreco ? `<div style="color:var(--gold);margin-top:3px">✎ Preço de venda alterado: vale para o produto todo — as ${cm.n} peça(s) em estoque e as ${q>0?q:''} novas passam a usar ${al>0?`venda ${money(al)}`:''}${al>0&&mi>0?' / ':''}${mi>0?`mínimo ${money(mi)}`:''}.${pecas.some(x=>x.produtoId===sp.prod.id&&x.anuncio?.preco&&EM_ESTOQUE.includes(x.status))?' Peças já anunciadas mantêm o preço do anúncio.':''}</div>` : ''); }
     else m.innerHTML = `<span class="new-txt">✚ Produto novo:</span> ${esc(sp.nome)} — será criado no catálogo`;
+    if(avisoL.length) m.innerHTML += avisoL.map(a=>`<div style="color:var(--gold);margin-top:3px">⚠ ${esc(a)}</div>`).join('');
   });
   $('cResumo').innerHTML = `<div><span>Peças</span><span class="num">${pecasN}</span></div>
     <div><span>Produtos</span><span class="num">${money(val)}</span></div>
@@ -999,9 +1001,14 @@ async function salvarCompra(){
     if(!st.catId) return erroLinha(d, n+'escolha o Tipo.');
     if(st.catId==='__novo__' && !st.tipoNovoNome) return erroLinha(d, n+'informe o nome do novo tipo.');
     const sp = specDaLinha(st);
-    const falta = (sp.t.obrigatorios||[]).filter(c=>!sp.atrs[c]);
-    if(falta.length) return erroLinha(d, n+'preencha '+falta.join(' e ')+'.');
+    const falta = obrigDe(sp.t).filter(c=>!sp.atrs[c]);
+    if(falta.length) return erroLinha(d, n+'preencha '+falta.join(', ')+'.');
     if(!Object.keys(sp.atrs).length) return erroLinha(d, n+'preencha pelo menos um campo do produto.');
+    const errs = sp.prod ? [] : errosSpec(sp.t.nome, sp.atrs);
+    if(errs.length) return erroLinha(d, n+errs[0]+'.');
+    if(ehRAM(sp.t.nome) && !st.cod) return erroLinha(d, n+'informe o Cód. fabricante (está na etiqueta da memória).');
+    const avc = avisoCodFreq(st.cod, sp.atrs);
+    if(avc && !confirm(n+avc+'\n\nRegistrar mesmo assim?')) return erroLinha(d, n+'confira a Frequência ou o código.');
     const q = Math.floor(num(st.qtd));
     if(!(q>0) || q>500) return erroLinha(d, n+'quantidade inválida.');
     if(String(st.valor).trim()==='') return erroLinha(d, n+`informe o valor ${st.modo==='unit'?'unitário':'total'}.`);
@@ -1810,6 +1817,43 @@ const tipoPorId = id => id ? tiposDisponiveis().find(t=>t.id===id) : null;
 // Padroniza o que foi digitado: "16 gb" → "16GB", "2133 mhz" → "2133MHz",
 // "2rx4" → "2Rx4", e "samsung" → "Samsung" se já existir assim — evita
 // opções duplicadas.
+// ---------- travas de cadastro: memória RAM exige todos os campos, em formato válido ----------
+const ehRAM = nome => /mem[oó]ria|\bram\b/i.test(nome||'');
+function obrigDe(t){ return t && ehRAM(t.nome) ? [...(t.campos||[])] : (t?.obrigatorios||[]); }
+const REGRAS_RAM = {
+  'Tecnologia': [/^DDR[2-5]$/, 'DDR3, DDR4 ou DDR5'],
+  'Módulo':     [/^(UDIMM|RDIMM|LRDIMM|SODIMM)$/, 'UDIMM, RDIMM, LRDIMM ou SODIMM'],
+  'ECC':        [/^(ECC|Sem ECC)$/, 'ECC ou Sem ECC'],
+  'Capacidade': [/^(1|2|4|8|12|16|24|32|48|64|96|128|256)GB$/, 'ex.: 8GB, 16GB, 32GB'],
+  'Frequência': [/^\d{3,4}MHz$/, 'ex.: 2400MHz'],
+  'Rank':       [/^[1-8]Rx(4|8|16)$/, 'ex.: 1Rx8, 2Rx4'],
+};
+// lista de problemas da especificação (vazia = ok)
+function errosSpec(catNome, atrs){
+  if(!ehRAM(catNome)) return [];
+  const e = [];
+  Object.entries(REGRAS_RAM).forEach(([c,[re,ex]])=>{ if(atrs[c] && !re.test(atrs[c])) e.push(`${c} "${atrs[c]}" inválido (${ex})`); });
+  const f = parseInt(atrs['Frequência']);
+  if(f && (f<800 || f>8400)) e.push(`Frequência ${atrs['Frequência']} fora do normal para memória`);
+  if(/^(RDIMM|LRDIMM)$/.test(atrs['Módulo']||'') && atrs.ECC==='Sem ECC') e.push(`${atrs['Módulo']} é sempre ECC`);
+  return e;
+}
+// frequência indicada pelo sufixo do código (Samsung, SK Hynix, Micron)
+function freqDoCod(cod){
+  const c = String(cod||'').toUpperCase().replace(/\s+/g,'');
+  const SAM = {F8:1066,H9:1333,K0:1600,PB:2133,RC:2400,TD:2666,VF:2933,WE:3200,QK:4800};
+  const HYN = {H9:1333,PB:1600,TF:2133,UH:2400,VK:2666,WM:2933,XN:3200};
+  const MIC = {'2G1':2133,'2G3':2400,'2G6':2666,'2G9':2933,'3G2':3200};
+  let m;
+  if((m = c.match(/^M3\d{2}[A-Z0-9]+-[A-Z]([A-Z0-9]{2})/))) return SAM[m[1]] || 0;
+  if((m = c.match(/^HM[AT][A-Z0-9]+-([A-Z0-9]{2})/))) return HYN[m[1]] || 0;
+  if((m = c.match(/^MT[AH]?[A-Z0-9]+-(\dG\d)/))) return MIC[m[1]] || 0;
+  return 0;
+}
+function avisoCodFreq(cod, atrs){
+  const f = freqDoCod(cod), at = parseInt(atrs?.['Frequência']);
+  return f && at && f!==at ? `O código ${cod} indica ${f}MHz, mas a Frequência está ${atrs['Frequência']}.` : '';
+}
 function normalizar(campo, v, catId){
   v = String(v||'').trim().replace(/\s+/g,' '); if(!v) return '';
   const m = v.match(/^(\d+(?:[.,]\d+)?)\s*(gb|tb|mb)$/i); if(m) v = m[1]+m[2].toUpperCase();
@@ -1924,7 +1968,7 @@ function desenharProdForm(){
       ${nova?`<input id="pfCatNome" style="margin-top:6px" placeholder="Ex.: Memória, Processador, SSD, Servidor" value="${esc(pf.novaCatNome)}" oninput="pf.novaCatNome=this.value;pfNome()">
         <div class="hint">Campos iniciais: ${CAMPOS_PADRAO.join(', ')}. Adicione outros abaixo (ex.: Capacidade, Frequência).</div>`:''}
     </div>
-    ${pf.campos.map((c,i)=>campoSelect('pfc'+i, c, pf.valores[c]||'', nova?null:pf.catId, 'pfNome()', (tipoPorId(pf.catId)?.obrigatorios||[]).includes(c))).join('')}
+    ${pf.campos.map((c,i)=>campoSelect('pfc'+i, c, pf.valores[c]||'', nova?null:pf.catId, 'pfNome()', obrigDe(tipoPorId(pf.catId) || (nova?{nome:pf.novaCatNome, campos:pf.campos}:null)).includes(c))).join('')}
     <button class="btn sm" onclick="pfAddCampo()">+ Campo nesta categoria</button>
     <div id="pfEstoque" class="pfEst"></div>
     <div class="row" style="margin-top:14px">
@@ -1966,8 +2010,12 @@ async function pfSalvar(continuar){
   if(nova && tiposDisponiveis().some(c=>c.nome.toLowerCase()===catNome.toLowerCase())) return toast('Essa categoria já existe — selecione na lista.');
   const atrs = {}; pf.campos.forEach(c=>{ const v = normalizar(c, pf.valores[c], criar?null:pf.catId); if(v) atrs[c] = v; });
   if(!Object.keys(atrs).length) return toast('Preencha pelo menos um campo.');
-  const falta = (cat?.obrigatorios||[]).filter(c=>pf.campos.includes(c) && !atrs[c]);
-  if(falta.length) return toast('Preencha '+falta.join(' e ')+'.');
+  const falta = obrigDe(cat || {nome:catNome, campos:pf.campos}).filter(c=>pf.campos.includes(c) && !atrs[c]);
+  if(falta.length) return toast('Preencha '+falta.join(', ')+'.');
+  const errs = errosSpec(catNome, atrs);
+  if(errs.length) return toast(errs[0]+'.');
+  const avc = (pf.cods||[]).map(c=>avisoCodFreq(c.novo.trim(), atrs)).find(Boolean);
+  if(avc && !confirm(avc+'\n\nSalvar mesmo assim?')) return toast('Confira a Frequência ou o código.');
   // especificação ficou igual à de outro produto → oferece juntar
   if(pf.id && !criar){
     const igual = produtos.find(p=>p.id!==pf.id && p.categoriaId===pf.catId && mesmoAtrs(p.atrs||{}, atrs));

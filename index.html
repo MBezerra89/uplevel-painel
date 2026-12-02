@@ -198,11 +198,11 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--panel-2)}
 @media (min-width:761px){ .modal.wide{max-width:1000px} }
 .ln .grid{display:flex;flex-wrap:wrap;gap:0 8px}
 .ln .grid>.field{min-width:0}
-.ln .grid2 .fcod input{width:100%}
+.ln .fcod input{width:100%}
 @media (max-width:760px){ .ln .grid>.field{flex:1 1 40%!important} }
 .ln input,.ln select{font-size:15px;padding:9px 9px}
-.ln .grid2{display:grid;grid-template-columns:minmax(170px,1.3fr) 80px auto minmax(120px,1fr) minmax(110px,.8fr);gap:0 10px;align-items:end}
-@media (max-width:760px){ .ln .grid2{grid-template-columns:1fr 1fr} .ln .grid2 .fcod{grid-column:span 2} }
+.ln .grid2{display:grid;grid-template-columns:80px auto minmax(120px,1fr) minmax(110px,.8fr);gap:0 10px;align-items:end}
+@media (max-width:760px){ .ln .grid2{grid-template-columns:1fr 1fr} }
 .ln .field{margin-bottom:10px}
 .ln .lCalc{padding:10px 0;font-weight:600}
 .ln .grid3{display:grid;grid-template-columns:minmax(150px,1fr) minmax(150px,1fr) minmax(200px,1.6fr);gap:0 10px;align-items:end}
@@ -226,6 +226,13 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--panel-2)}
 .ln .ln-top{display:flex;gap:10px;align-items:flex-end;padding-right:26px}
 .ln .ln-top .field{flex:0 0 220px}
 .ln .ln-top .lBusca{flex:0 1 380px;margin-bottom:10px}
+.ln .lCodSug{margin:-4px 0 8px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.ln .lCodSug:empty{display:none}
+.alertaCod{background:rgba(212,165,40,.08);border:1px solid rgba(212,165,40,.35);color:var(--text);border-radius:10px;padding:8px 12px;margin-bottom:10px;font-size:13px;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
+details.alertaCod{display:block}
+details.alertaCod summary{cursor:pointer}
+.alertaCod .acLin{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;padding:6px 0;border-top:1px solid rgba(212,165,40,.2);margin-top:6px}
+.alertaCod .acLin a{cursor:pointer;color:var(--blue-bright)}
 @media (max-width:760px){ .ln .ln-top{flex-direction:column-reverse;align-items:stretch} .ln .ln-top .field{flex:auto} .ln .ln-top .lBusca{flex:auto} }
 .ln.err{border-color:var(--loss);box-shadow:0 0 0 1px var(--loss)}
 .ln .seg button{padding:9px 12px}
@@ -310,6 +317,7 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center;justify-conten
         <input id="busca" type="search" placeholder="Buscar produto, SKU, código, cód. fabricante ou fornecedor" oninput="renderEstoque()">
       </div>
       <div class="filtros" id="filtrosEstoque"></div>
+      <div id="alertaCodE"></div>
       <div id="potencial"></div>
       <div class="list" id="listaPecas"></div>
     </section>
@@ -317,10 +325,11 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center;justify-conten
     <!-- CATÁLOGO -->
     <section class="view" id="v-catalogo">
       <div class="toolbar">
-        <input id="buscaCat" type="search" placeholder="Buscar no catálogo" oninput="renderCatalogo()">
+        <input id="buscaCat" type="search" placeholder="Buscar no catálogo (nome, SKU, cód. fabricante)" oninput="renderCatalogo()">
         <button class="btn primary" onclick="abrirProdutoForm()">+ Produto</button>
       </div>
       <div class="filtros" id="filtrosCatalogo"></div>
+      <div id="alertaCodC"></div>
       <div class="list" id="listaCatalogo"></div>
       <h2>Categorias e campos</h2>
       <div class="panel" id="cfgCategorias"></div>
@@ -595,6 +604,7 @@ function renderEstoque(){
   const fn = grupos.find(g=>g[0]===filtroStatus)[2];
   const q = $('busca').value.trim().toLowerCase();
   $('filtrosEstoque').innerHTML = filtroHTML('estoque');
+  $('alertaCodE').innerHTML = alertaCodHTML('estoque');
   let lista = pecas.filter(fn).filter(p=>passaFiltro('estoque', p.produtoId)).filter(p=>{
     if(!q) return true;
     const pr = produtoPorId(p.produtoId);
@@ -816,6 +826,8 @@ function desenharLinha(k, st){
           <option value="__novo__" ${st.catId==='__novo__'?'selected':''}>+ Outro tipo…</option></select>
         ${st.catId==='__novo__'?`<input class="lTipoNovo" style="margin-top:6px" placeholder="Ex.: Processador" value="${esc(st.tipoNovoNome)}" oninput="resumoCompra()">`:''}
       </div>
+      <div class="field fcod"><label>Cód. fabricante</label><input class="lCod mono" list="dlCodFab" value="${esc(st.cod)}" placeholder="Preenche o resto sozinho" autocomplete="off"
+        oninput="codNaLinha('${k}',!event.inputType||event.inputType==='insertReplacementText')" onchange="codNaLinha('${k}',true)"></div>
       ${t && !t.template && templateDe(t.nome) && JSON.stringify(t.campos)!==JSON.stringify(templateDe(t.nome).campos) ? `<div class="hint" style="flex:1 1 100%;color:var(--gold);margin-bottom:10px">Esta categoria usa campos antigos. Para separar no padrão novo: Catálogo → Categorias → editar → "Aplicar campos padrão".</div>` : ''}
       ${produtos.length?`<input class="lBusca" list="dlProdutos" placeholder="Atalho: buscar produto já cadastrado…" onchange="usarProdutoNaLinha('${k}',this.value)">`:''}
     </div>
@@ -823,7 +835,6 @@ function desenharLinha(k, st){
       ${campos.map((c,i)=>campoSelect(k+'c'+i, c, st.valores[c]||'', catValores, 'resumoCompra()', obrig.includes(c))).join('')}
     </div>
     <div class="grid2">
-      <div class="field fcod"><label>Cód. fabricante</label><input class="lCod mono" list="dlCodFab" value="${esc(st.cod)}" placeholder="Opcional" autocomplete="off"></div>
       <div class="field"><label>Qtd *</label><input class="lQtd" inputmode="numeric" value="${esc(st.qtd)}" oninput="resumoCompra()"></div>
       <div class="field"><label>Informar valor</label><div class="seg"><button type="button" class="${unit?'active':''}" onclick="modoValor('${k}','unit')">Unitário</button><button type="button" class="${unit?'':'active'}" onclick="modoValor('${k}','total')">Total</button></div></div>
       <div class="field"><label>${unit?'Valor por peça':'Valor total do item'} (R$) *</label><input class="lValor" inputmode="decimal" placeholder="0,00" value="${esc(st.valor)}" oninput="resumoCompra()"></div>
@@ -834,8 +845,9 @@ function desenharLinha(k, st){
       <div class="field"><label>Mínimo aceitável / peça (R$)</label><input class="lMin" inputmode="decimal" placeholder="Opcional" value="${esc(st.min||'')}" oninput="this.dataset.manual='1';this.dataset.auto='';resumoCompra()"></div>
       <div class="lMarg muted"></div>
     </div>
+    <div class="lCodSug hint"></div>
     <div class="lMatch hint"></div>`;
-  resumoCompra();
+  resumoCompra(); codNaLinha(k, false);
 }
 function lerLinha(d){
   const k = d.id, catId = d.querySelector('.lTipo')?.value || '';
@@ -855,9 +867,60 @@ function modoValor(k, modo){
   st.modo = modo; lsSet('up.modoValor', modo); desenharLinha(k, st);
 }
 function usarProdutoNaLinha(k, nome){
-  const p = produtos.find(x=>x.nome.toLowerCase()===String(nome).trim().toLowerCase()); if(!p) return;
+  const p = produtos.find(x=>x.nome.toLowerCase()===String(nome).trim().toLowerCase()); if(p) usarProdutoId(k, p.id);
+}
+function usarProdutoId(k, id){
+  const p = produtoPorId(id); if(!p) return;
   const st = lerLinha($(k)); st.catId = p.categoriaId; st.valores = {...(p.atrs||{})}; desenharLinha(k, st);
   $(k).querySelector('.lQtd').focus();
+}
+// Produtos que já tiveram peças com este código de fabricante (mais usados primeiro)
+function produtosDoCod(cod){
+  const c = String(cod||'').trim().toUpperCase(); if(!c) return [];
+  const n = {};
+  pecas.forEach(x=>{ if(String(x.codFabricante||'').trim().toUpperCase()===c && produtoPorId(x.produtoId)) n[x.produtoId] = (n[x.produtoId]||0)+1; });
+  return Object.entries(n).sort((a,b)=>b[1]-a[1]).map(([id,qtd])=>({p:produtoPorId(id), qtd}));
+}
+// Cód. fabricante conhecido: um produto só → preenche Tipo e campos; vários → mostra para escolher
+function codNaLinha(k, aplicar){
+  const d = $(k); if(!d) return;
+  const st = lerLinha(d), cands = produtosDoCod(st.cod), box = d.querySelector('.lCodSug');
+  const atual = specDaLinha(st).prod;
+  if(aplicar && cands.length===1 && atual?.id!==cands[0].p.id) return usarProdutoId(k, cands[0].p.id);
+  box.innerHTML = cands.length<2 ? '' : `Este código já foi usado em ${cands.length} produtos — escolha: ` + cands.map(({p,qtd})=>
+    `<button type="button" class="btn sm ${atual?.id===p.id?'primary':'ghost'}" onclick="usarProdutoId('${k}','${p.id}')">${esc(p.nome.replace(/^Memória RAM /,''))} <span class="muted">(${qtd})</span></button>`).join(' ');
+}
+// Códigos de fabricante usados em mais de um produto (provável duplicado ou código incompleto)
+function codsConflito(){
+  const m = {};
+  pecas.forEach(x=>{ const c = String(x.codFabricante||'').trim().toUpperCase(); if(!c || !produtoPorId(x.produtoId)) return;
+    (m[c] ||= {})[x.produtoId] = (m[c][x.produtoId]||0)+1; });
+  return Object.entries(m).filter(([,v])=>Object.keys(v).length>1).map(([cod,v])=>({cod, prods:Object.entries(v).sort((a,b)=>b[1]-a[1]).map(([id,n])=>({p:produtoPorId(id), n}))}))
+    .sort((a,b)=>a.cod.localeCompare(b.cod));
+}
+const codsDoProduto = id => [...new Set(pecas.filter(x=>x.produtoId===id && x.codFabricante).map(x=>x.codFabricante))];
+function verCodNoCatalogo(cod){
+  document.querySelector('#tabs button[data-v=catalogo]').click();
+  if(!cod) lsSet('up.alertaCodAberto','1');
+  limparFiltros('catalogo'); $('buscaCat').value = cod; renderCatalogo();
+  $('alertaCodC')?.scrollIntoView?.({block:'start'});
+}
+function alertaCodHTML(onde){
+  const cs = codsConflito(); if(!cs.length) return '';
+  const resumo = `⚠ <b>${cs.length} código(s) de fabricante</b> estão em mais de um produto — pode ser produto duplicado ou código sem o sufixo de velocidade.`;
+  if(onde==='estoque') return `<div class="alertaCod">${resumo} <button class="btn sm ghost" onclick="verCodNoCatalogo('')">Ver no Catálogo</button></div>`;
+  return `<details class="alertaCod" ${lsGet('up.alertaCodAberto','')?'open':''} ontoggle="lsSet('up.alertaCodAberto',this.open?'1':'')"><summary>${resumo}</summary>
+    ${cs.map(c=>`<div class="acLin"><button class="btn sm ghost mono" onclick="verCodNoCatalogo('${esc(c.cod)}')" title="Filtrar o catálogo por este código">${esc(c.cod)}</button>
+      ${c.prods.map(({p,n})=>`<a onclick="abrirProdutoForm('${p.id}')">${esc(p.nome.replace(/^Memória RAM /,''))} <span class="muted">(${n})</span></a>`).join('<span class="muted"> · </span>')}</div>`).join('')}</details>`;
+}
+// custo médio das peças ainda em estoque de um produto
+function ultimoCusto(produtoId){
+  const ps = pecas.filter(x=>x.produtoId===produtoId && x.custo>0).sort((a,b)=>String(b.dataCompra||'').localeCompare(String(a.dataCompra||'')));
+  return ps.length ? +ps[0].custo : 0;
+}
+function custoMedio(produtoId){
+  const ps = pecas.filter(x=>x.produtoId===produtoId && EM_ESTOQUE.includes(x.status));
+  return {n: ps.length, total: ps.reduce((s,x)=>s+(+x.custo||0),0)};
 }
 const mesmoAtrs = (a,b) => { const ka=Object.keys(a).filter(x=>a[x]), kb=Object.keys(b).filter(x=>b[x]);
   return ka.length===kb.length && ka.every(x=>String(a[x]).toLowerCase()===String(b[x]||'').toLowerCase()); };
@@ -889,12 +952,19 @@ function resumoCompra(){
       else if(auto && (!sp.prod || auto!==sp.prod.id)){ el.value = ''; el.dataset.auto = ''; }
     });
     const cu = q>0&&preenchido ? (st.modo==='unit' ? v : v/q) : 0, al = num(d.querySelector('.lAlvo')?.value), mi = num(d.querySelector('.lMin')?.value);
+    const vEl = d.querySelector('.lValor');
+    if(vEl){ const ult = sp.prod ? ultimoCusto(sp.prod.id) : 0; vEl.placeholder = ult ? `última: ${n2(ult)}/peça` : '0,00'; }
     const mg = d.querySelector('.lMarg');
     if(mg) mg.innerHTML = !cu || !(al>0||mi>0) ? '' :
       [al>0?`esperada: <b class="${al>=cu?'profit':'loss'}">${money(al-cu)}</b> (${pct((al-cu)/cu*100)})`:'', mi>0?`no mínimo: <b class="${mi>=cu?'profit':'loss'}">${money(mi-cu)}</b> (${pct((mi-cu)/cu*100)})`:''].filter(Boolean).join(' · ')+' <span style="opacity:.7">por peça, antes de taxas</span>';
     if(!sp.t || !Object.keys(sp.atrs).length) m.innerHTML = '';
-    else if(sp.prod){ const est = pecas.filter(x=>x.produtoId===sp.prod.id && EM_ESTOQUE.includes(x.status)).length;
-      m.innerHTML = `<span class="ok-txt">✓ Já cadastrado:</span> ${esc(sp.prod.nome)} · ${est} em estoque`; }
+    else if(sp.prod){ const cm = custoMedio(sp.prod.id);
+      const mudouPreco = (al>0 && r2(al)!==r2(+sp.prod.precoVenda||0)) || (mi>0 && r2(mi)!==r2(+sp.prod.precoMin||0));
+      const novo = q>0&&preenchido ? (cm.total + total)/(cm.n + q) : 0;
+      m.innerHTML = `<span class="ok-txt">✓ Já cadastrado — as peças entram neste produto:</span> ${esc(sp.prod.nome)} · ${cm.n} em estoque`
+        + (cm.n ? ` · custo médio <b class="num">${money(cm.total/cm.n)}</b>` : '')
+        + (cm.n && novo ? ` → com esta compra <b class="num">${money(novo)}</b> (${cm.n+q} peças, sem frete)` : '')
+        + (mudouPreco ? `<div style="color:var(--gold);margin-top:3px">✎ Preço de venda alterado: vale para o produto todo — as ${cm.n} peça(s) em estoque e as ${q>0?q:''} novas passam a usar ${al>0?`venda ${money(al)}`:''}${al>0&&mi>0?' / ':''}${mi>0?`mínimo ${money(mi)}`:''}.${pecas.some(x=>x.produtoId===sp.prod.id&&x.anuncio?.preco&&EM_ESTOQUE.includes(x.status))?' Peças já anunciadas mantêm o preço do anúncio.':''}</div>` : ''); }
     else m.innerHTML = `<span class="new-txt">✚ Produto novo:</span> ${esc(sp.nome)} — será criado no catálogo`;
   });
   $('cResumo').innerHTML = `<div><span>Peças</span><span class="num">${pecasN}</span></div>
@@ -1910,18 +1980,19 @@ function passaFiltro(k, produtoId){
 // ---------- aba Catálogo ----------
 function renderCatalogo(){
   $('filtrosCatalogo').innerHTML = filtroHTML('catalogo');
+  $('alertaCodC').innerHTML = alertaCodHTML('catalogo');
   const q = $('buscaCat').value.trim().toLowerCase();
-  const lista = produtos.filter(p=>passaFiltro('catalogo', p.id)).filter(p=>!q || [p.nome, p.categoria, p.sku, ...Object.values(p.atrs||{})].join(' ').toLowerCase().includes(q));
+  const lista = produtos.filter(p=>passaFiltro('catalogo', p.id)).filter(p=>!q || [p.nome, p.categoria, p.sku, ...Object.values(p.atrs||{}), ...codsDoProduto(p.id)].join(' ').toLowerCase().includes(q));
   $('listaCatalogo').innerHTML = !produtos.length
     ? `<div class="empty">Catálogo vazio.<br>Toque em <b>+ Produto</b> para cadastrar o primeiro.</div>`
     : !lista.length ? `<div class="empty">Nenhum produto com esses filtros.</div>`
     : `<div class="muted" style="font-size:12px;margin-bottom:2px">${lista.length} produto(s)</div>` + lista.map(p=>{
-      const est = pecas.filter(x=>x.produtoId===p.id && EM_ESTOQUE.includes(x.status)).length;
+      const cm = custoMedio(p.id), est = cm.n;
       const vend = pecas.filter(x=>x.produtoId===p.id && x.status==='vendida').length;
       return `<div class="pc" onclick="abrirProdutoForm('${p.id}')"><div class="b">
           <div class="nm">${esc(p.nome)}</div>
           <div class="atrs">${p.sku?`<span class="chip mono" style="color:var(--blue-bright)">${esc(p.sku)}</span>`:''}<span class="chip" style="color:var(--text)">${esc(p.categoria||'—')}</span>${Object.entries(p.atrs||{}).map(([c,v])=>`<span class="chip">${esc(c)}: ${esc(v)}</span>`).join('')}</div>
-        </div><div class="r"><div class="num">${est}</div><div class="meta">em estoque${vend?` · ${vend} vend.`:''}</div>${p.precoVenda||p.precoMin?`<div class="meta num">${p.precoVenda?money(p.precoVenda):'—'}${p.precoMin?` · mín ${money(p.precoMin)}`:''}</div>`:''}</div></div>`;
+        </div><div class="r"><div class="num">${est}</div><div class="meta">em estoque${vend?` · ${vend} vend.`:''}</div>${est?`<div class="meta num">custo médio ${money(cm.total/est)}</div>`:''}${p.precoVenda||p.precoMin?`<div class="meta num">${p.precoVenda?money(p.precoVenda):'—'}${p.precoMin?` · mín ${money(p.precoMin)}`:''}</div>`:''}</div></div>`;
     }).join('');
   $('cfgCategorias').innerHTML = !categorias.length ? `<div class="muted" style="font-size:14px">As categorias são criadas ao cadastrar o primeiro produto de cada tipo.</div>`
     : `<div class="tw"><table><thead><tr><th>Categoria</th><th>Campos</th><th class="r">Produtos</th><th></th></tr></thead><tbody>

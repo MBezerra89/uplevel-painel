@@ -1920,6 +1920,23 @@ function codsComQtd(id){
   const n = {}; pecas.filter(x=>x.produtoId===id).forEach(x=>{ const c = String(x.codFabricante||'').trim(); n[c] = (n[c]||0)+1; });
   return Object.entries(n).sort((a,b)=>b[1]-a[1]).map(([orig,qtd])=>({orig, novo:orig, qtd}));
 }
+// Especificação pronta para copiar (mesmo texto do anúncio), para produto já salvo
+function pfTextoHTML(){
+  const p = pf.id && produtoPorId(pf.id); if(!p) return '';
+  const fake = {produtoId: p.id, codFabricante: (pf.cods||[]).find(c=>c.orig)?.orig || ''};
+  const tit = tituloAnuncio(fake), desc = descricaoAnuncio(fake, configApp.anuncioRodape || RODAPE_PADRAO);
+  const specs = Object.entries(p.atrs||{}).filter(([,v])=>v).map(([c,v])=>`${c}: ${v}`).concat(fake.codFabricante?[`Part number: ${fake.codFabricante}`]:[]).join('\n');
+  return `<details class="anTexto" open style="margin-bottom:14px"><summary>Especificação para copiar</summary>
+    <div class="field"><label>Título <span class="muted">(${tit.length}/60)</span></label>
+      <div style="display:flex;gap:8px"><input id="ptTit" value="${esc(tit)}" readonly><button type="button" class="btn sm" onclick="copiarCampo('ptTit')">Copiar</button></div></div>
+    <div class="field"><label>Especificações</label>
+      <textarea id="ptSpec" readonly style="min-height:${Math.min(220, 26+specs.split('\n').length*21)}px;font-size:14px">${esc(specs)}</textarea>
+      <div class="actions" style="margin-top:6px;justify-content:flex-start"><button type="button" class="btn sm" onclick="copiarCampo('ptSpec')">Copiar especificações</button>
+        <button type="button" class="btn sm primary" onclick="copiarCampo('ptDesc')">Copiar descrição completa</button></div>
+      <textarea id="ptDesc" readonly style="position:absolute;left:-9999px;height:1px" tabindex="-1" aria-hidden="true">${esc(desc)}</textarea>
+      <div class="hint">"Descrição completa" é o texto do anúncio: especificações + estado, garantia e envio.</div></div>
+  </details>`;
+}
 function pfCodsHTML(){
   if(!pf.id || !pf.cods?.length) return '';
   const conf = new Set(codsConflito().map(c=>c.cod));
@@ -1961,6 +1978,7 @@ function pfSkuAuto(){ if(pf.skuEditado) return; pf.sku = skuUnico(pfSkuBase(), p
 function desenharProdForm(){
   const nova = pf.catId==='__nova__';
   const html = `${cab(pf.id?'Editar produto':'Novo produto', pf.camada)}
+    ${pfTextoHTML()}
     <div class="field"><label>Categoria</label>
       <select id="pfCat" onchange="pfLer();pf.catId=this.value;pf.campos=camposDaCategoria(this.value);desenharProdForm()">
         ${tiposDisponiveis().map(c=>`<option value="${esc(c.id)}" ${c.id===pf.catId?'selected':''}>${esc(c.nome)}</option>`).join('')}

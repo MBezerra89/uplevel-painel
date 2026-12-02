@@ -235,6 +235,8 @@ details.alertaCod summary{cursor:pointer}
 .alertaCod .acLin a{cursor:pointer;color:var(--blue-bright)}
 .pfEst{font-size:13px;margin-top:12px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
 .pfEst:empty{display:none}
+.anTexto{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}
+.anTexto summary{cursor:pointer;font-weight:600;font-size:14px;margin-bottom:10px}
 @media (max-width:760px){ .ln .ln-top{flex-direction:column-reverse;align-items:stretch} .ln .ln-top .field{flex:auto} .ln .ln-top .lBusca{flex:auto} }
 .ln.err{border-color:var(--loss);box-shadow:0 0 0 1px var(--loss)}
 .ln .seg button{padding:9px 12px}
@@ -1158,9 +1160,13 @@ function abrirAnuncio(ps){
     const pa = atual?.por?.[pl.nome], on = (atual?.plataformas||[]).includes(pl.nome) || (!atual && ativas.length===1);
     return {nome:pl.nome, on, preco: pa?.preco ?? (on&&atual?.preco) ?? base, taxaPct: pa?.taxaPct ?? pl.taxaPct ?? 0, taxaFixa: pa?.taxaFixa ?? pl.taxaFixa ?? 0, nova:false};
   }), base};
+  // texto do anúncio (título + descrição com as especificações) quando é um produto só
+  if(mesmoProd){ an.titulo = tituloAnuncio(ps[0]); an.desc = descricaoAnuncio(ps[0], configApp.anuncioRodape || RODAPE_PADRAO); an.sku = produtoPorId(ps[0].produtoId)?.sku || ''; }
   desenharAnuncio();
 }
 function anLer(){
+  if($('taTit')) an.titulo = $('taTit').value;
+  if($('taDesc')) an.desc = $('taDesc').value;
   document.querySelectorAll('#anLinhas .anl').forEach((d,i)=>{ const l = an.linhas[i]; if(!l) return;
     l.on = d.querySelector('.anOn').checked; l.preco = num(d.querySelector('.anPreco').value);
     // taxa % calculada a partir do "você recebe" guarda a versão exata (o campo mostra arredondado)
@@ -1216,6 +1222,15 @@ function desenharAnuncio(){
       ${faltam.map(nm=>`<button class="btn sm" style="flex:0 0 auto" onclick="anAdd(${esc(JSON.stringify(nm))})">+ ${esc(nm)}</button>`).join('')}
       <button class="btn sm" style="flex:0 0 auto" onclick="anAdd('')">+ Outra</button></div>
     <div class="hint">Preencha as taxas <b>ou</b> digite direto o <b>Você recebe</b> que a plataforma mostra — a taxa % é calculada sozinha. As taxas usadas ficam salvas para o próximo anúncio.</div>
+    ${an.titulo!==undefined ? `<details class="anTexto" open><summary>Texto do anúncio — copie e cole na plataforma</summary>
+      ${an.sku ? `<div class="field"><label>SKU</label><div style="display:flex;gap:8px"><input id="taSku" class="mono" value="${esc(an.sku)}" readonly><button class="btn sm" onclick="copiarCampo('taSku')">Copiar</button></div></div>` : ''}
+      <div class="field"><label>Título <span class="muted" id="taN">(${an.titulo.length}/60)</span></label>
+        <div style="display:flex;gap:8px"><input id="taTit" value="${esc(an.titulo)}" maxlength="60" oninput="$('taN').textContent='('+this.value.length+'/60)'"><button class="btn sm" onclick="copiarCampo('taTit')">Copiar</button></div></div>
+      <div class="field"><label>Descrição</label>
+        <textarea id="taDesc" style="min-height:260px;font-size:14px;line-height:1.45">${esc(an.desc)}</textarea>
+        <div class="actions" style="margin-top:6px;justify-content:flex-start"><button class="btn sm primary" onclick="copiarCampo('taDesc')">Copiar descrição</button></div>
+        <div class="hint">O texto fixo (garantia, envio) e o pedido para IA ficam em "Texto do anúncio", no detalhe da peça.</div></div>
+    </details>` : ''}
     <div class="actions"><button class="btn ghost" onclick="fecharModal()">Cancelar</button><button class="btn primary" onclick="salvarAnuncio()">Salvar</button></div>`, true);
   anCalc();
 }
@@ -1849,9 +1864,26 @@ function abrirProdutoForm(id, opts={}){
   const catId = p?.categoriaId || ultimaCategoria || categorias[0]?.id || '__nova__';
   pf = {camada: opts.camada||1, id: id||null, onSave: opts.onSave||null, nomeEditado: !!p, nome: p?.nome||'',
         catId: tipoPorId(catId) ? catId : (tiposDisponiveis()[0]?.id || '__nova__'), novaCatNome:'', valores: {...(p?.atrs||{})},
-        precoVenda: p?.precoVenda||0, precoMin: p?.precoMin||0, sku: p?.sku||'', skuEditado: !!p?.sku};
+        precoVenda: p?.precoVenda||0, precoMin: p?.precoMin||0, sku: p?.sku||'', skuEditado: !!p?.sku,
+        cods: id ? codsComQtd(id) : []};
   pf.campos = camposDaCategoria(pf.catId);
   desenharProdForm();
+}
+// códigos de fabricante das peças deste produto, para corrigir em todas de uma vez
+function codsComQtd(id){
+  const n = {}; pecas.filter(x=>x.produtoId===id).forEach(x=>{ const c = String(x.codFabricante||'').trim(); n[c] = (n[c]||0)+1; });
+  return Object.entries(n).sort((a,b)=>b[1]-a[1]).map(([orig,qtd])=>({orig, novo:orig, qtd}));
+}
+function pfCodsHTML(){
+  if(!pf.id || !pf.cods?.length) return '';
+  const conf = new Set(codsConflito().map(c=>c.cod));
+  return `<div class="field" style="margin-top:14px"><label>Cód. fabricante das peças</label>
+    ${pf.cods.map((c,i)=>`<div style="display:flex;gap:8px;align-items:center;margin-bottom:6px">
+      <input class="mono pfCod" value="${esc(c.novo)}" placeholder="${c.orig?'':'sem código — informe'}" oninput="pf.cods[${i}].novo=this.value" autocomplete="off" list="dlCodFabP">
+      <span class="muted" style="white-space:nowrap;font-size:13px">${c.qtd} peça(s)</span>
+      ${conf.has(c.orig.toUpperCase())?`<span title="Este código também está em outro produto" style="color:var(--gold);white-space:nowrap;font-size:13px">⚠ em outro produto</span>`:''}</div>`).join('')}
+    <datalist id="dlCodFabP">${[...new Set(pecas.map(p=>p.codFabricante).filter(Boolean))].sort().map(c=>`<option value="${esc(c)}">`).join('')}</datalist>
+    <div class="hint">Alterar aqui corrige o código em todas as peças deste produto que usam ele. Dica: use o código completo, com o sufixo de velocidade (ex.: <span class="mono">-CVF</span>, <span class="mono">-VK</span>).</div></div>`;
 }
 const camposDaCategoria = id => [...(tipoPorId(id)?.campos || CAMPOS_PADRAO)];
 function pfLer(){ if(!pf) return; pf.campos.forEach((c,i)=>{ if($('pfc'+i) || $('pfc'+i+'-o')) pf.valores[c] = valorCampo('pfc'+i); }); }
@@ -1896,6 +1928,7 @@ function desenharProdForm(){
     <div class="row" style="margin-top:14px">
       <div class="field"><label>Venda esperada / peça (R$)</label><input id="pfAlvo" inputmode="decimal" placeholder="Opcional" value="${pf.precoVenda?n2(pf.precoVenda):''}" oninput="pf.precoVenda=num(this.value)"></div>
       <div class="field"><label>Mínimo aceitável / peça (R$)</label><input id="pfMin" inputmode="decimal" placeholder="Opcional" value="${pf.precoMin?n2(pf.precoMin):''}" oninput="pf.precoMin=num(this.value)"></div></div>
+    ${pfCodsHTML()}
     <div class="field"><label>SKU</label>
       <div style="display:flex;gap:8px"><input id="pfSku" class="mono" value="${esc(pf.sku)}" oninput="pf.skuEditado=true;pf.sku=this.value" autocomplete="off"><button type="button" class="btn sm" onclick="copiarTexto($('pfSku').value)">Copiar</button></div>
       <div class="hint">${pf.id&&produtoPorId(pf.id)?.sku ? 'Use este código no campo SKU dos anúncios. Se mudar aqui, atualize também nas plataformas.' : 'Gerado automaticamente pelos campos. Use no campo SKU dos anúncios.'}</div></div>
@@ -1945,6 +1978,10 @@ async function pfSalvar(continuar){
     if(produtos.some(p=>p.id!==pf.id && (p.sku||'').toUpperCase()===sku)) return toast('Esse SKU já é de outro produto.');
   } else sku = skuUnico(pfSkuBase(), pf.id);
   const b = db.batch();
+  // códigos de fabricante alterados → atualiza as peças deste produto
+  const trocaCod = (pf.cods||[]).filter(c=>c.novo.trim()!==c.orig);
+  if(pf.id) trocaCod.forEach(c=>pecas.filter(x=>x.produtoId===pf.id && String(x.codFabricante||'').trim()===c.orig)
+    .forEach(x=>b.update(db.collection('pecas').doc(x.id), {codFabricante: c.novo.trim()})));
   const catRef = criar ? db.collection('categorias').doc() : db.collection('categorias').doc(pf.catId);
   if(criar) b.set(catRef, {nome:catNome, campos:pf.campos, obrigatorios:cat?.obrigatorios||[], opcoes:cat?.opcoes||{}});
   else if(JSON.stringify(cat.campos||[])!==JSON.stringify(pf.campos)) b.update(catRef, {campos:pf.campos});

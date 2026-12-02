@@ -233,6 +233,8 @@ details.alertaCod{display:block}
 details.alertaCod summary{cursor:pointer}
 .alertaCod .acLin{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;padding:6px 0;border-top:1px solid rgba(212,165,40,.2);margin-top:6px}
 .alertaCod .acLin a{cursor:pointer;color:var(--blue-bright)}
+.pfEst{font-size:13px;margin-top:12px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+.pfEst:empty{display:none}
 @media (max-width:760px){ .ln .ln-top{flex-direction:column-reverse;align-items:stretch} .ln .ln-top .field{flex:auto} .ln .ln-top .lBusca{flex:auto} }
 .ln.err{border-color:var(--loss);box-shadow:0 0 0 1px var(--loss)}
 .ln .seg button{padding:9px 12px}
@@ -914,6 +916,14 @@ function alertaCodHTML(onde){
       ${c.prods.map(({p,n})=>`<a onclick="abrirProdutoForm('${p.id}')">${esc(p.nome.replace(/^Memória RAM /,''))} <span class="muted">(${n})</span></a>`).join('<span class="muted"> · </span>')}</div>`).join('')}</details>`;
 }
 // custo médio das peças ainda em estoque de um produto
+// "12 em estoque (3 aguardando teste · 9 anunciada) · 4 vendidas"
+function estoqueResumo(produtoId){
+  const ps = pecas.filter(x=>x.produtoId===produtoId), est = ps.filter(x=>EM_ESTOQUE.includes(x.status));
+  const por = EM_ESTOQUE.map(st=>[st, est.filter(x=>x.status===st).length]).filter(([,n])=>n);
+  const vend = ps.filter(x=>x.status==='vendida').length;
+  return `<b class="num">${est.length} em estoque</b>` + (por.length ? ` <span class="muted">(${por.map(([st,n])=>`${n} ${STATUS[st].lb.toLowerCase()}`).join(' · ')})</span>` : '')
+    + (vend ? ` · ${vend} vendida(s)` : '');
+}
 function ultimoCusto(produtoId){
   const ps = pecas.filter(x=>x.produtoId===produtoId && x.custo>0).sort((a,b)=>String(b.dataCompra||'').localeCompare(String(a.dataCompra||'')));
   return ps.length ? +ps[0].custo : 0;
@@ -961,9 +971,9 @@ function resumoCompra(){
     else if(sp.prod){ const cm = custoMedio(sp.prod.id);
       const mudouPreco = (al>0 && r2(al)!==r2(+sp.prod.precoVenda||0)) || (mi>0 && r2(mi)!==r2(+sp.prod.precoMin||0));
       const novo = q>0&&preenchido ? (cm.total + total)/(cm.n + q) : 0;
-      m.innerHTML = `<span class="ok-txt">✓ Já cadastrado — as peças entram neste produto:</span> ${esc(sp.prod.nome)} · ${cm.n} em estoque`
+      m.innerHTML = `<span class="ok-txt">✓ Já cadastrado — as peças entram neste produto:</span> ${esc(sp.prod.nome)}<div style="margin-top:2px">${estoqueResumo(sp.prod.id)}`
         + (cm.n ? ` · custo médio <b class="num">${money(cm.total/cm.n)}</b>` : '')
-        + (cm.n && novo ? ` → com esta compra <b class="num">${money(novo)}</b> (${cm.n+q} peças, sem frete)` : '')
+        + (cm.n && novo ? ` → com esta compra <b class="num">${money(novo)}</b> (${cm.n+q} peças, sem frete)` : '') + '</div>'
         + (mudouPreco ? `<div style="color:var(--gold);margin-top:3px">✎ Preço de venda alterado: vale para o produto todo — as ${cm.n} peça(s) em estoque e as ${q>0?q:''} novas passam a usar ${al>0?`venda ${money(al)}`:''}${al>0&&mi>0?' / ':''}${mi>0?`mínimo ${money(mi)}`:''}.${pecas.some(x=>x.produtoId===sp.prod.id&&x.anuncio?.preco&&EM_ESTOQUE.includes(x.status))?' Peças já anunciadas mantêm o preço do anúncio.':''}</div>` : ''); }
     else m.innerHTML = `<span class="new-txt">✚ Produto novo:</span> ${esc(sp.nome)} — será criado no catálogo`;
   });
@@ -1849,7 +1859,21 @@ function nomeAuto(){
   const cat = pf.catId==='__nova__' ? pf.novaCatNome.trim() : (tipoPorId(pf.catId)?.nome||'');
   return [cat, ...pf.campos.map(c=>pf.valores[c]).filter(Boolean)].join(' ').replace(/\s+/g,' ').trim();
 }
-function pfNome(){ pfLer(); if(!pf.nomeEditado){ pf.nome = nomeAuto(); const el=$('pfNome'); if(el) el.value = pf.nome; } pfSkuAuto(); }
+function pfNome(){ pfLer(); if(!pf.nomeEditado){ pf.nome = nomeAuto(); const el=$('pfNome'); if(el) el.value = pf.nome; } pfSkuAuto(); pfEstoque(); }
+// Estoque do produto no formulário; num cadastro novo, avisa se a especificação já existe
+function pfEstoque(){
+  const el = $('pfEstoque'); if(!el) return;
+  let id = pf.id, existe = null;
+  if(!id && pf.catId && pf.catId!=='__nova__'){
+    const atrs = {}; pf.campos.forEach(c=>{ const v = normalizar(c, pf.valores[c], pf.catId); if(v) atrs[c] = v; });
+    if(Object.keys(atrs).length) existe = produtos.find(p=>p.categoriaId===pf.catId && mesmoAtrs(p.atrs||{}, atrs));
+    id = existe?.id;
+  }
+  if(!id){ el.innerHTML = ''; return; }
+  const cm = custoMedio(id);
+  el.innerHTML = (existe ? `<div style="color:var(--gold);margin-bottom:4px">⚠ Este produto já está cadastrado: <b>${esc(existe.nome)}</b> <a href="#" style="color:var(--blue-bright)" onclick="abrirProdutoForm('${existe.id}');return false">abrir</a></div>` : '')
+    + `${estoqueResumo(id)}${cm.n ? ` · custo médio <b class="num">${money(cm.total/cm.n)}</b>` : ''}`;
+}
 function pfSkuBase(){
   const cat = pf.catId==='__nova__' ? pf.novaCatNome.trim() : (tipoPorId(pf.catId)?.nome||'');
   const atrs = {}; pf.campos.forEach(c=>{ if(pf.valores[c]) atrs[c] = pf.valores[c]; });
@@ -1868,6 +1892,7 @@ function desenharProdForm(){
     </div>
     ${pf.campos.map((c,i)=>campoSelect('pfc'+i, c, pf.valores[c]||'', nova?null:pf.catId, 'pfNome()', (tipoPorId(pf.catId)?.obrigatorios||[]).includes(c))).join('')}
     <button class="btn sm" onclick="pfAddCampo()">+ Campo nesta categoria</button>
+    <div id="pfEstoque" class="pfEst"></div>
     <div class="row" style="margin-top:14px">
       <div class="field"><label>Venda esperada / peça (R$)</label><input id="pfAlvo" inputmode="decimal" placeholder="Opcional" value="${pf.precoVenda?n2(pf.precoVenda):''}" oninput="pf.precoVenda=num(this.value)"></div>
       <div class="field"><label>Mínimo aceitável / peça (R$)</label><input id="pfMin" inputmode="decimal" placeholder="Opcional" value="${pf.precoMin?n2(pf.precoMin):''}" oninput="pf.precoMin=num(this.value)"></div></div>

@@ -188,6 +188,7 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--panel-2)}
 .filtros{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
 .filtros select{flex:1 1 150px;width:auto;font-size:14px;padding:8px 10px}
 .filtros select.on{border-color:var(--blue);color:var(--blue-bright)}
+.filtros .limparF{flex:0 0 auto;white-space:nowrap}
 .atrs{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
 .atrs .chip{font-size:10.5px;color:var(--text-dim)}
 .campo-row{display:flex;gap:6px;margin-bottom:6px;align-items:center}
@@ -1889,7 +1890,15 @@ function filtroHTML(k){
     if(!vals.length && !f.atrs[c]) return '';
     return `<select class="${f.atrs[c]?'on':''}" onchange="setFiltro('${k}',${esc(JSON.stringify(c))},this.value)"><option value="">${esc(c)}: todos</option>${vals.map(v=>`<option value="${esc(v)}" ${f.atrs[c]===v?'selected':''}>${esc(v)}</option>`).join('')}</select>`;
   }).join('');
+  const busca = $(BUSCA_FILTRO[k])?.value.trim();
+  if(f.cat || busca) h += `<button class="btn ghost sm limparF" onclick="limparFiltros('${k}')">✕ Limpar filtros</button>`;
   return h;
+}
+const BUSCA_FILTRO = {estoque:'busca', catalogo:'buscaCat'};
+function limparFiltros(k){
+  filtros[k].cat=''; filtros[k].atrs={};
+  if($(BUSCA_FILTRO[k])) $(BUSCA_FILTRO[k]).value='';
+  render();
 }
 function setFiltro(k, campo, v){ filtros[k].atrs[campo] = v; render(); }
 function passaFiltro(k, produtoId){

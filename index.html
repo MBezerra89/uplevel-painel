@@ -229,6 +229,12 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--panel-2)}
 .ln .lCodSug{margin:-4px 0 8px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .ln .lCodSug:empty{display:none}
 .ln .lEnt:empty{display:none}
+.logL{border-top:1px solid var(--line);padding:9px 0;font-size:13px}
+.logL:first-child{border-top:0}
+.logL.rev{opacity:.55}
+.logH{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}
+.logB{margin-left:auto;display:flex;gap:6px}
+.logR{margin-top:4px;color:var(--text-dim);line-height:1.45;word-break:break-word}
 .pc .r .addEst{margin-top:4px;padding:2px 8px;font-size:12px}
 .ln .lEnt{margin-top:8px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:13px}
 .ln .lEnt .entQ{margin-bottom:6px}
@@ -367,6 +373,11 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center;justify-conten
     <section class="view" id="v-config">
       <h2>Plataformas de venda</h2>
       <div class="panel" id="cfgPlataformas"></div>
+      <h2>Histórico de alterações</h2>
+      <div class="panel">
+        <input id="logBusca" type="search" placeholder="Buscar no histórico (ação, código, produto…)" oninput="logLimite=50;renderLog()" style="margin-bottom:10px">
+        <div id="cfgLog"></div>
+      </div>
       <h2>Zona de risco</h2>
       <div class="panel" style="border-color:#4a2a28">
         <div style="font-size:14px;margin-bottom:10px">Apaga <b>todo</b> o catálogo, as peças, compras e vendas, e reinicia os códigos em UP-0001. Não pode ser desfeito. O painel antigo (legado.html) não é afetado.</div>
@@ -512,6 +523,7 @@ function ligar(){
   ouvir('produtos', v=>{ produtos=v.sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR',{numeric:true})); preencherSkus(); });
   ouvir('pecas', v=>pecas=v);
   ouvir('vendas', v=>vendas=v);
+  ouvirLog();
   ouvir('plataformas', v=>{ plataformas=v.sort((a,b)=>a.nome.localeCompare(b.nome)); iniciarPlataformas(); });
   unsubs.push(db.collection('config').doc('app').onSnapshot(d=>{ configApp = d.exists ? d.data() : {}; configCarregada = true; iniciarPlataformas(); }, err=>console.error(err)));
 }
@@ -1805,6 +1817,7 @@ function renderInsights(){
 // AJUSTES
 // =====================================================================
 function renderConfig(){
+  renderLog();
   $('cfgPlataformas').innerHTML = (plataformas.length ? `<div class="tw"><table><thead><tr><th>Plataforma</th><th class="r">Taxa padrão</th><th></th></tr></thead><tbody>
     ${plataformas.map(p=>`<tr><td>${esc(p.nome)}${p.ativa===false?' <span class="chip">inativa</span>':''}</td><td class="r num">${pct(p.taxaPct||0)}${p.taxaFixa?` + ${money(p.taxaFixa)}`:''}</td>
       <td class="r"><button class="btn sm" onclick="abrirPlataforma('${p.id}')">editar</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Nenhuma plataforma.</div>')
@@ -2351,6 +2364,204 @@ async function zerarTudo(){
   }catch(e){ console.error(e); toast('Erro ao zerar — parte dos dados pode ter sido apagada. Tente de novo.'); }
   $('btnZerar').disabled = false;
 }
+
+// =====================================================================
+// HISTÓRICO DE ALTERAÇÕES (aba Ajustes)
+// Toda gravação no banco passa por aqui: guarda o antes e o depois de
+// cada documento na coleção "log", para consultar e reverter.
+// =====================================================================
+const LOG_ROTULOS = {
+  salvarCompra:'Compra registrada', mudarStatus:'Status alterado', salvarTeste:'Resultado de teste', salvarAnuncio:'Anúncio salvo',
+  salvarRodape:'Texto fixo do anúncio', salvarDestino:'Destino da peça', desfazerDestino:'Destino desfeito', editarPeca:'Peça editada',
+  excluirPeca:'Peça excluída', salvarVenda:'Venda registrada', desfazerVenda:'Venda desfeita', salvarPlataforma:'Plataforma salva',
+  excluirPlataforma:'Plataforma excluída', excluirProduto:'Produto excluído', pfSalvar:'Produto salvo', juntarProdutos:'Produtos juntados',
+  salvarCategoria:'Categoria salva', excluirCategoria:'Categoria excluída', preencherSkus:'SKU automático', iniciarPlataformas:'Plataformas iniciais',
+  zerarTudo:null,   // apagar tudo não entra no histórico (seria o banco inteiro)
+};
+// pilha de ações em andamento: a gravação leva o rótulo da ação mais recente
+// (capturado quando o batch/transação começa, para não misturar ações paralelas)
+let logPilha = [], logs = [], logLimite = 50;
+const logRotuloAtual = () => logPilha.length ? logPilha[logPilha.length-1].rot : '';
+function logComRotulo(rot, fn){ const t = {rot}; logPilha.push(t); const fim = () => { logPilha = logPilha.filter(x=>x!==t); };
+  try{ const r = fn(); if(r && typeof r.then==='function') return r.finally(fim); fim(); return r; }catch(e){ fim(); throw e; } }
+Object.entries(LOG_ROTULOS).forEach(([fn, rot])=>{
+  const orig = window[fn]; if(typeof orig!=='function') return;
+  window[fn] = function(...a){ return logComRotulo(rot, () => orig.apply(this, a)); };
+});
+const LOG_SEM = ['log'];   // coleções que não entram no histórico
+const clonar = o => o==null ? null : JSON.parse(JSON.stringify(o));
+const refInfo = r => r.path ? r.path.split('/') : [r.c || r.parent?.id, r.id];
+// estado atual conhecido (o que o painel já tem carregado); undefined = não sei
+function antesDe(col, id){
+  const lista = {categorias, produtos, pecas, vendas, plataformas}[col];
+  if(lista){ const x = lista.find(d=>d.id===id); if(!x) return null; const {id:_i, ...d} = x; return clonar(d); }
+  if(col==='config' && id==='app') return clonar(configApp);
+  return undefined;
+}
+function depoisDe(antes, tipo, dados, opts){
+  if(tipo==='delete') return null;
+  if(tipo==='set' && !opts?.merge) return clonar(dados);
+  return clonar({...(antes||{}), ...dados});
+}
+function registrarOp(ops, ref, tipo, dados, opts){
+  if(ops.rotulo===null) return;
+  const [col, id] = refInfo(ref); if(!col || LOG_SEM.includes(col)) return;
+  let alvo = ops.find(o=>o.col===col && o.id===id);
+  if(!alvo){ alvo = {col, id, antes: antesDe(col, id), ref, criou: tipo==='set' && !opts?.merge}; ops.push(alvo); }
+  const base = 'depois' in alvo ? alvo.depois : alvo.antes;
+  alvo.depois = depoisDe(base, tipo, dados, opts);
+}
+async function completarAntes(ops){
+  for(const o of ops) if(o.antes===undefined){
+    try{ const d = await o.ref.get(); o.antes = d.exists ? clonar(d.data()) : null; }catch(e){ o.antes = undefined; }
+  }
+}
+async function gravarLog(ops){
+  if(ops.rotulo===null || !ops.length) return;
+  const alvos = ops.map(o=>{
+    let antes = o.antes, depois = o.depois;
+    if(o.col==='config'){ antes = antes && (({proximoCodigo, ...r})=>r)(antes); depois = depois && (({proximoCodigo, ...r})=>r)(depois); }
+    return {col:o.col, id:o.id, antes: antes===undefined ? '?' : antes, depois};
+  }).filter(a=>JSON.stringify(a.antes)!==JSON.stringify(a.depois));
+  if(!alvos.length) return;
+  let doc = {data: new Date().toISOString(), usuario: auth.currentUser?.email || '', acao: ops.rotulo || 'Alteração', alvos, revertido:false};
+  if(JSON.stringify(doc).length > 900000) doc = {...doc, alvos: alvos.map(a=>({col:a.col, id:a.id, antes:'?', depois:null})), grande:true};
+  try{ await _logCol().doc().set(clonar(doc)); }catch(e){ console.error('log', e); }
+}
+// instrumenta o Firestore: batch, transação e gravação direta
+const _dbBatch = db.batch.bind(db), _dbTx = db.runTransaction.bind(db), _dbCol = db.collection.bind(db);
+const _logCol = () => _dbCol('log');
+function patchRef(r){
+  if(!r || r.__logado) return r;
+  const s = r.set?.bind(r), u = r.update?.bind(r), dl = r.delete?.bind(r);
+  const direto = (tipo, fn) => async (dados, opts) => {
+    const ops = []; ops.rotulo = logRotuloAtual(); registrarOp(ops, r, tipo, dados, opts); await completarAntes(ops);
+    const res = await fn(dados, opts); await gravarLog(ops); return res;
+  };
+  if(s) r.set = direto('set', s); if(u) r.update = direto('update', u); if(dl) r.delete = direto('delete', () => dl());
+  r.__logado = true; return r;
+}
+db.collection = (...a) => { const c = _dbCol(...a); const d = c.doc.bind(c); c.doc = (...b) => patchRef(d(...b)); return c; };
+db.batch = () => {
+  const b = _dbBatch(), ops = []; ops.rotulo = logRotuloAtual();
+  const s = b.set.bind(b), u = b.update.bind(b), dl = b.delete.bind(b), cm = b.commit.bind(b);
+  b.set = (r, d, o) => { registrarOp(ops, r, 'set', d, o); s(r, d, o); return b; };
+  b.update = (r, d) => { registrarOp(ops, r, 'update', d); u(r, d); return b; };
+  b.delete = r => { registrarOp(ops, r, 'delete'); dl(r); return b; };
+  b.commit = async () => { await completarAntes(ops); const res = await cm(); await gravarLog(ops); return res; };
+  return b;
+};
+db.runTransaction = fn => { const rot = logRotuloAtual(); let ops = [];
+  return _dbTx(async tx => {
+    ops = []; ops.rotulo = rot;
+    const s = tx.set.bind(tx), u = tx.update.bind(tx), dl = tx.delete.bind(tx);
+    tx.set = (r, d, o) => { registrarOp(ops, r, 'set', d, o); s(r, d, o); return tx; };
+    tx.update = (r, d) => { registrarOp(ops, r, 'update', d); u(r, d); return tx; };
+    tx.delete = r => { registrarOp(ops, r, 'delete'); dl(r); return tx; };
+    return fn(tx);
+  }).then(async res => { ops.forEach(o=>{ if(o.antes===undefined && o.criou) o.antes = null; }); await gravarLog(ops); return res; });
+};
+
+// ---------- leitura e exibição ----------
+function ouvirLog(){
+  const c = _logCol(), q = c.orderBy ? c.orderBy('data','desc').limit(500) : c;
+  unsubs.push(q.onSnapshot(snap => { logs = snap.docs.map(d=>({id:d.id, ...d.data()})).sort((a,b)=>String(b.data).localeCompare(String(a.data))); renderLog(); },
+    err => console.error('log', err)));
+}
+const LOG_CAMPOS = {status:'Status', custo:'Custo', precoVenda:'Venda esperada', precoMin:'Mínimo', codFabricante:'Cód. fabricante', produtoId:'Produto',
+  nome:'Nome', sku:'SKU', fornecedor:'Fornecedor', obs:'Obs.', anuncio:'Anúncio', teste:'Teste', taxaPct:'Taxa %', taxaFixa:'Taxa fixa', ativa:'Ativa',
+  campos:'Campos', vendaId:'Venda', destino:'Destino', anuncioRodape:'Texto fixo do anúncio', dataCompra:'Data da compra'};
+function logValor(campo, v){
+  if(v==null || v==='') return '—';
+  if(campo==='status') return STATUS[v]?.lb || v;
+  if(campo==='produtoId') return nomeProduto(v) || v;
+  if(['custo','precoVenda','precoMin','taxaFixa'].includes(campo) && typeof v==='number') return money(v);
+  if(campo==='anuncio') return v.preco ? `${(v.plataformas||[]).join(', ')} ${money(v.preco)}` : '…';
+  if(campo==='teste') return v.resultado || '…';
+  if(Array.isArray(v)) return v.join(', ');
+  if(typeof v==='object') return '…';
+  return String(v);
+}
+function logNome(a){
+  const x = a.depois && a.depois!=='?' ? a.depois : a.antes!=='?' ? a.antes : null;
+  if(a.col==='pecas') return x?.codigo || 'peça';
+  if(a.col==='produtos') return x?.nome || 'produto';
+  if(a.col==='compras') return 'Compra ' + (x?.data ? dataBR(x.data) : '');
+  if(a.col==='vendas') return 'Venda ' + (x?.data ? dataBR(x.data) : '');
+  if(a.col==='config') return 'Configurações';
+  return x?.nome || a.col;
+}
+function logMudanca(a){
+  if(a.antes==='?') return a.depois ? 'alterado' : 'excluído';
+  if(!a.antes) return 'criado';
+  if(!a.depois) return 'excluído';
+  const ks = [...new Set([...Object.keys(a.antes), ...Object.keys(a.depois)])].filter(k=>k!=='historico');
+  const out = [];
+  ks.forEach(k=>{
+    const x = a.antes[k], y = a.depois[k]; if(JSON.stringify(x)===JSON.stringify(y)) return;
+    if(k==='atrs'){ const cs = [...new Set([...Object.keys(x||{}), ...Object.keys(y||{})])];
+      cs.forEach(c=>{ if((x||{})[c]!==(y||{})[c]) out.push(`${c}: ${(x||{})[c]||'—'} → ${(y||{})[c]||'—'}`); }); return; }
+    out.push(`${LOG_CAMPOS[k]||k}: ${logValor(k,x)} → ${logValor(k,y)}`);
+  });
+  return out.join(' · ') || 'alterado';
+}
+// agrupa mudanças iguais ("UP-0001 … UP-0010 (10): Status Aguardando teste → Aprovada")
+function logResumo(l){
+  const g = {};
+  (l.alvos||[]).forEach(a=>{ const k = a.col+'|'+logMudanca(a); (g[k] ||= {col:a.col, txt:logMudanca(a), nomes:[]}).nomes.push(logNome(a)); });
+  return Object.values(g).map(x=>{ const n = x.nomes.sort((a,b)=>a.localeCompare(b,'pt-BR',{numeric:true}));
+    const quem = n.length>2 ? `${n[0]} … ${n[n.length-1]} (${n.length})` : n.join(', ');
+    return `<div><b>${esc(quem)}</b>: ${esc(x.txt)}</div>`; }).join('');
+}
+const dataHora = iso => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleDateString('pt-BR')+' '+d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}); };
+function logAbrir(l){
+  for(const a of l.alvos||[]){
+    if(a.col==='produtos' && produtoPorId(a.id)) return `abrirProdutoForm('${a.id}')`;
+    if(a.col==='pecas' && pecaPorId(a.id)) return `abrirPeca('${a.id}')`;
+    if(a.col==='plataformas' && plataformas.some(p=>p.id===a.id)) return `abrirPlataforma('${a.id}')`;
+    if(a.col==='categorias' && categorias.some(c=>c.id===a.id)) return `abrirCategoria('${a.id}')`;
+  }
+  return '';
+}
+function renderLog(){
+  const el = $('cfgLog'); if(!el) return;
+  const q = ($('logBusca')?.value||'').trim().toLowerCase();
+  const lista = logs.filter(l=>!q || [l.acao, l.usuario, logResumo(l)].join(' ').toLowerCase().includes(q));
+  el.innerHTML = !logs.length ? `<div class="muted" style="font-size:14px">Nenhuma alteração registrada ainda. A partir de agora, tudo o que for salvo aparece aqui.</div>`
+    : `${lista.slice(0, logLimite).map(l=>{ const ab = logAbrir(l), rev = !l.revertido && !l.grande && (l.alvos||[]).every(a=>a.antes!=='?');
+      return `<div class="logL ${l.revertido?'rev':''}">
+        <div class="logH"><b>${esc(l.acao||'Alteração')}</b> <span class="muted">${esc(dataHora(l.data))} · ${esc((l.usuario||'').split('@')[0])}</span>
+          ${l.revertido?`<span class="chip">revertido${l.revertidoEm?' em '+esc(dataHora(l.revertidoEm)):''}</span>`:''}
+          <span class="logB">${ab?`<button class="btn sm ghost" onclick="${ab}">Abrir / editar</button>`:''}${rev?`<button class="btn sm" onclick="reverterLog('${l.id}')">Reverter</button>`:''}</span></div>
+        <div class="logR">${logResumo(l)}</div></div>`; }).join('')}
+      ${lista.length>logLimite?`<div class="actions"><button class="btn sm" onclick="logLimite+=50;renderLog()">Ver mais</button></div>`:''}
+      ${!lista.length?`<div class="muted">Nada encontrado.</div>`:''}`;
+}
+async function reverterLog(id){
+  const l = logs.find(x=>x.id===id); if(!l || l.revertido) return;
+  // confere se algo mudou depois desta alteração
+  const conflitos = [];
+  for(const a of l.alvos){
+    const d = await _dbCol(a.col).doc(a.id).get(); let atual = d.exists ? d.data() : null;
+    let dep = a.depois;
+    if(a.col==='config'){ atual = atual && (({proximoCodigo, ...r})=>r)(atual); }
+    if(JSON.stringify(ordenarChaves(atual))!==JSON.stringify(ordenarChaves(dep))) conflitos.push(logNome(a));
+  }
+  const msg = `Reverter "${l.acao}" de ${dataHora(l.data)}?\n\nIsso desfaz:\n${(l.alvos||[]).slice(0,8).map(a=>'• '+logNome(a)+': '+logMudanca(a)).join('\n')}${l.alvos.length>8?`\n… e mais ${l.alvos.length-8}`:''}`
+    + (conflitos.length ? `\n\n⚠ ATENÇÃO: ${conflitos.length} item(ns) foram alterados DEPOIS disso (${conflitos.slice(0,5).join(', ')}${conflitos.length>5?'…':''}). Reverter vai desfazer essas mudanças posteriores também.` : '');
+  if(!confirm(msg)) return;
+  await logComRotulo('Reversão: ' + l.acao, async () => { try{
+    for(let i=0;i<l.alvos.length;i+=450){
+      const b = db.batch();
+      l.alvos.slice(i,i+450).forEach(a=>{ const ref = db.collection(a.col).doc(a.id);
+        if(a.antes===null) b.delete(ref); else b.set(ref, a.antes, a.col==='config' ? {merge:true} : undefined); });
+      await b.commit();
+    }
+    await _logCol().doc(id).update({revertido:true, revertidoEm:new Date().toISOString()});
+    toast('Alteração revertida.');
+  }catch(e){ console.error(e); toast('Erro ao reverter.'); } });
+}
+const ordenarChaves = o => o==null ? null : JSON.parse(JSON.stringify(o, (k,v)=>v && typeof v==='object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort()) : v));
 </script>
 </body>
 </html>

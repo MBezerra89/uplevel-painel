@@ -33,6 +33,7 @@ service cloud.firestore {
     match /vendas/{id}      { allow read, write: if isAdmin(); }
     match /plataformas/{id} { allow read, write: if isAdmin(); }
     match /config/{id}      { allow read, write: if isAdmin(); }
+    match /log/{id}         { allow read, write: if isAdmin(); }   // histórico de alterações
 
     // ---- Painel antigo (legado.html) — mantido só para consulta ----
     match /inventory/{itemId} {

@@ -233,6 +233,7 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--panel-2)}
 .ln .lEnt{margin-top:8px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:13px}
 .ln .lEnt .entQ{margin-bottom:6px}
 .ln .lEnt .seg{display:inline-flex;flex-wrap:wrap}
+.ln .lEnt .entCk{display:flex;gap:8px;align-items:center;cursor:pointer;margin:0}
 .alertaCod{background:rgba(212,165,40,.08);border:1px solid rgba(212,165,40,.35);color:var(--text);border-radius:10px;padding:8px 12px;margin-bottom:10px;font-size:13px;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
 details.alertaCod{display:block}
 details.alertaCod summary{cursor:pointer}
@@ -817,6 +818,7 @@ function addLinhaCompra(){
   const st = {catId: pa?.catId || (tipoPorId(ultimo) ? ultimo : ''), tipoNovoNome: pa?.tipoNovoNome||'', valores: {...(pa?.valores||{})},
               qtd:'1', valor:'', cod:'', alvo:'', min:'', modo: pa?.modo || lsGet('up.modoValor','unit')};
   const d = document.createElement('div'); d.className='ln'; d.id=k;
+  if(ant?.dataset.testada==='1') d.dataset.testada = '1';   // lote costuma vir todo testado
   $('cLinhas').appendChild(d);
   desenharLinha(k, st);
   const foco = st.catId ? (d.querySelector(`#${k}c${camposDoTipo(st.catId).length-1}-o`)?.style.display!=='none' ? d.querySelector(`#${k}c${camposDoTipo(st.catId).length-1}-o`) : d.querySelector('.lQtd')) : d.querySelector('.lTipo');
@@ -868,7 +870,7 @@ function lerLinha(d){
   return {k, catId, tipoNovoNome: d.querySelector('.lTipoNovo')?.value.trim() || '', valores,
           cod: d.querySelector('.lCod')?.value.trim() || '', qtd: d.querySelector('.lQtd')?.value ?? '1',
           valor: d.querySelector('.lValor')?.value ?? '', modo: d.dataset.modo || 'unit',
-          alvo: d.querySelector('.lAlvo')?.value ?? '', min: d.querySelector('.lMin')?.value ?? '', entrada: d.dataset.entrada || ''};
+          alvo: d.querySelector('.lAlvo')?.value ?? '', min: d.querySelector('.lMin')?.value ?? '', entrada: d.dataset.entrada || '', testada: d.dataset.testada==='1'};
 }
 function trocarTipo(k, catId){ const st = lerLinha($(k)); st.catId = catId; desenharLinha(k, st); lsSet('up.ultimoTipo', catId); }
 // troca unitário ↔ total convertendo o que já foi digitado
@@ -952,6 +954,7 @@ function addEstoque(produtoId, cod){
   const q = $(d.id).querySelector('.lQtd'); q.value = ''; resumoCompra();
   setTimeout(()=>q.focus(), 0);
 }
+function setTestada(k, on){ const d = $(k); if(!d) return; d.dataset.testada = on ? '1' : ''; resumoCompra(); }
 function setEntrada(k, v){ const d = $(k); if(!d) return; d.dataset.entrada = v; resumoCompra(); }
 function ultimoCusto(produtoId){
   const ps = pecas.filter(x=>x.produtoId===produtoId && x.custo>0).sort((a,b)=>String(b.dataCompra||'').localeCompare(String(a.dataCompra||'')));
@@ -1009,7 +1012,8 @@ function resumoCompra(){
     if(avisoL.length) m.innerHTML += avisoL.map(a=>`<div style="color:var(--gold);margin-top:3px">⚠ ${esc(a)}</div>`).join('');
     const ent = d.querySelector('.lEnt'), anu = sp.prod ? anuncioDoProduto(sp.prod.id) : null;
     if(ent){
-      if(!anu){ ent.innerHTML = ''; }
+      if(!anu){ ent.innerHTML = !sp.t ? '' : `<label class="entCk"><input type="checkbox" class="ck lTestada" ${d.dataset.testada==='1'?'checked':''} onchange="setTestada('${d.id}',this.checked)">
+          <span><b>Já testada</b> — entra direto como <b>Aprovada</b>, pronta para anunciar/vender</span></label>`; }
       else { const v = d.dataset.entrada || '';
         ent.innerHTML = `<div class="entQ">Este produto já está <b>anunciado</b>${anu.plataformas?.length?` (${esc(anu.plataformas.join(', '))} · ${money(anu.preco||0)})`:''}. As peças desta compra já estão testadas?</div>
           <div class="seg"><button type="button" class="${v==='testada'?'active':''}" onclick="setEntrada('${d.id}','testada')">Sim — já testadas, entram no anúncio</button><button type="button" class="${v==='comprada'?'active':''}" onclick="setEntrada('${d.id}','comprada')">Não — aguardando teste</button></div>
@@ -1053,7 +1057,7 @@ async function salvarCompra(){
     if(alvo>0 && min>alvo) return erroLinha(d, n+'o mínimo não pode ser maior que a venda esperada.');
     const anu = sp.prod ? anuncioDoProduto(sp.prod.id) : null;
     if(anu && !st.entrada) return erroLinha(d, n+'este produto já está anunciado: informe se as peças já estão testadas.');
-    itens.push({sp, anuncio: anu && st.entrada==='testada' ? anu : null, qtd:q, total: r2(st.modo==='unit' ? v*q : v), cod: st.cod, precos: {...(alvo>0?{precoVenda:r2(alvo)}:{}), ...(min>0?{precoMin:r2(min)}:{})}});
+    itens.push({sp, anuncio: anu && st.entrada==='testada' ? anu : null, testada: !anu && st.testada, qtd:q, total: r2(st.modo==='unit' ? v*q : v), cod: st.cod, precos: {...(alvo>0?{precoVenda:r2(alvo)}:{}), ...(min>0?{precoMin:r2(min)}:{})}});
   }
   if(frete<0) return toast('Frete inválido.');
 
@@ -1099,6 +1103,8 @@ async function salvarCompra(){
             ...(it.anuncio
               ? {status:'anunciada', teste:{resultado:'aprovada', obs:'Já testada na compra', data}, anuncio:{...it.anuncio, data},
                  historico:[{status:'comprada', data}, {status:'aprovada', data}, {status:'anunciada', data}]}
+              : it.testada
+              ? {status:'aprovada', teste:{resultado:'aprovada', obs:'Já testada na compra', data}, historico:[{status:'comprada', data}, {status:'aprovada', data}]}
               : {status:'comprada', historico:[{status:'comprada', data}]})});
         }
         linhas.push({produtoId:it.produtoId, qtd:it.qtd, valor:it.total, codFabricante: it.cod || ''});
@@ -1108,8 +1114,10 @@ async function salvarCompra(){
     });
     lsSet('up.ultimoTipo', itens[itens.length-1].catId);
     const nNovos = Object.keys(novosProds).length;
-    fecharModal(); const nAnun = itens.filter(it=>it.anuncio).reduce((s,it)=>s+it.qtd,0);
-    toast(`Compra registrada: ${totalPecas-nAnun ? `${totalPecas-nAnun} peça(s) aguardando teste` : ''}${totalPecas-nAnun && nAnun ? ' · ' : ''}${nAnun ? `${nAnun} já anunciada(s)` : ''}${nNovos?` · ${nNovos} produto(s) novo(s) no catálogo`:''}.`);
+    fecharModal();
+    const nAnun = itens.filter(it=>it.anuncio).reduce((s,it)=>s+it.qtd,0), nApr = itens.filter(it=>it.testada).reduce((s,it)=>s+it.qtd,0);
+    const partes = [totalPecas-nAnun-nApr ? `${totalPecas-nAnun-nApr} peça(s) aguardando teste` : '', nApr ? `${nApr} aprovada(s)` : '', nAnun ? `${nAnun} já anunciada(s)` : ''].filter(Boolean).join(' · ');
+    toast(`Compra registrada: ${partes}${nNovos?` · ${nNovos} produto(s) novo(s) no catálogo`:''}.`);
     filtroStatus='comprada'; renderEstoque();
   }catch(e){ console.error(e); toast('Erro ao registrar. Nada foi gravado — tente novamente.'); const b=$('cSalvar'); if(b) b.disabled=false; }
 }

@@ -229,6 +229,7 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--panel-2)}
 .ln .lCodSug{margin:-4px 0 8px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .ln .lCodSug:empty{display:none}
 .ln .lEnt:empty{display:none}
+.pc .r .addEst{margin-top:4px;padding:2px 8px;font-size:12px}
 .ln .lEnt{margin-top:8px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:13px}
 .ln .lEnt .entQ{margin-bottom:6px}
 .ln .lEnt .seg{display:inline-flex;flex-wrap:wrap}
@@ -683,6 +684,7 @@ function linhaPeca(p){
     <div class="r">
       <div class="num">${money(p.custo)}</div>
       <div class="meta ${alerta?'loss':''}">${ehHistorico(p.status) ? dataBR(p.dataCompra) : d+' dia'+(d===1?'':'s')}</div>
+      <button type="button" class="btn sm addEst" onclick="event.stopPropagation();addEstoque('${p.produtoId}',${esc(JSON.stringify(p.codFabricante||''))})" title="Registrar compra deste produto, já preenchida">+ Estoque</button>
     </div>
   </div>`;
 }
@@ -706,6 +708,7 @@ function linhaGrupo(k, ps){
       <div class="r">
         <div class="num">${money(total)}</div>
         <div class="meta ${alerta?'loss':''}">${custos.length===1?money(custos[0]):'média '+money(total/ps.length)}/un${ehHistorico(st)?'':` · ${dMin===dMax?dMax:dMin+'–'+dMax} dia${dMax===1?'':'s'}`}</div>
+        <button type="button" class="btn sm addEst" onclick="event.stopPropagation();addEstoque('${ps[0].produtoId}',${esc(JSON.stringify(produtosDoCodMaisUsado(ps)))})" title="Registrar compra deste produto, já preenchida">+ Estoque</button>
       </div>
       <span class="chev">▶</span>
     </div>
@@ -936,6 +939,18 @@ function anuncioDoProduto(produtoId){
   const ps = pecas.filter(x=>x.produtoId===produtoId && x.status==='anunciada' && x.anuncio)
     .sort((a,b)=>String(b.anuncio.data||'').localeCompare(String(a.anuncio.data||'')));
   return ps[0]?.anuncio || null;
+}
+const produtosDoCodMaisUsado = ps => { const n = {}; ps.forEach(x=>{ if(x.codFabricante) n[x.codFabricante]=(n[x.codFabricante]||0)+1; });
+  return Object.entries(n).sort((a,b)=>b[1]-a[1])[0]?.[0] || ''; };
+// "+ Estoque": abre a compra com o produto, código e preços já preenchidos
+function addEstoque(produtoId, cod){
+  if(!produtoPorId(produtoId)) return;
+  abrirCompra();
+  const d = document.querySelector('#cLinhas .ln'); if(!d) return;
+  d.querySelector('.lCod').value = cod || '';
+  usarProdutoId(d.id, produtoId);
+  const q = $(d.id).querySelector('.lQtd'); q.value = ''; resumoCompra();
+  setTimeout(()=>q.focus(), 0);
 }
 function setEntrada(k, v){ const d = $(k); if(!d) return; d.dataset.entrada = v; resumoCompra(); }
 function ultimoCusto(produtoId){
